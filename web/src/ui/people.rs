@@ -7,7 +7,7 @@ use crate::features::hsv_hex;
 use crate::model::Person;
 use std::fmt::Write;
 
-const HUES: [u32; 12] = [0, 30, 50, 70, 100, 140, 175, 195, 220, 260, 285, 320];
+const HUES: [u32; 12] = [0, 30, 50, 70, 100, 140, 180, 200, 220, 260, 285, 320];
 
 fn color_tab(f: &AccountForm) -> String {
     let mut sw = String::new();
