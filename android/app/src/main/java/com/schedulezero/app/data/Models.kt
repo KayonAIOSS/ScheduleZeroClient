@@ -7,11 +7,12 @@ import java.time.temporal.TemporalAdjusters
 
 /**
  * Work times are stored as minutes after midnight of the *work day*.
- * 720 = 12:00 PM, 1440 = 12:00 AM (next calendar day), 1560 = 2:00 AM (next calendar day).
+ * 300 = 5:00 AM, 720 = 12:00 PM, 1440 = 12:00 AM (next calendar day), 1560 = 2:00 AM (next calendar day).
  * A shift that ends after midnight still belongs to the day it started on.
  */
 object WorkTime {
-    const val MIN = 12 * 60
+    /** 5:00 AM. Shifts run from 5 AM to 2 AM the next morning. */
+    const val MIN = 5 * 60
     const val MAX = 26 * 60
     const val STEP = 15
     const val DEFAULT_START = 16 * 60
@@ -163,7 +164,15 @@ data class AppData(
     val prefsPending: Boolean = false,
     /** A break running now (this device only). */
     val breakState: BreakState? = null,
+    /** Debts I'm in, as last received from the server. */
+    val debts: List<Debt> = emptyList(),
 ) {
+    /** This device's account is the server's main account (may reset all data). */
+    val isOwner: Boolean get() = me != null && users.any { it.id == me.id && it.owner }
+
+    /** The first day of [weekStart]'s week with nothing entered (or Monday). */
+    fun firstUnsetDay(weekStart: LocalDate): LocalDate = weekDays(weekStart).firstOrNull { it !in plans } ?: weekStart
+
     /** Everyone except me, oldest account first. */
     fun otherPeople(): List<Person> = Person.all().filter { it != me }
 

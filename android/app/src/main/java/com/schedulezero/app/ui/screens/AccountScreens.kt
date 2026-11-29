@@ -103,10 +103,13 @@ fun PersonPickerScreen(onChosen: (Person) -> Unit, onCreate: () -> Unit) {
 
 /** A new account: name, colour, accent and password. Signs this phone in as it. */
 @Composable
-fun CreateAccountScreen(onBack: () -> Unit) {
+fun CreateAccountScreen(onBack: () -> Unit, setup: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val f = androidx.compose.runtime.remember { AccountFormState() }
+    // Setting up an empty server: this first account is its main one, and it picks the phrase that
+    // confirms "reset all data" (plain text: it's a confirmation, not a secret).
+    var resetPhrase by rememberSaveable { mutableStateOf("IWantToDeleteAllData") }
     androidx.activity.compose.BackHandler(onBack = onBack)
     Column(
         Modifier
@@ -118,9 +121,22 @@ fun CreateAccountScreen(onBack: () -> Unit) {
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Create account", style = MaterialTheme.typography.headlineSmall, color = cs.onBackground)
+        Text(if (setup) "Set up this server" else "Create account", style = MaterialTheme.typography.headlineSmall, color = cs.onBackground)
+        if (setup) {
+            Spacer(Modifier.height(6.dp))
+            Text("Nobody is on this server yet. This first account is its main account.", style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
         Spacer(Modifier.height(16.dp))
         AccountFormFields(f, withPassword = true)
+        if (setup) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = resetPhrase, onValueChange = { resetPhrase = it.take(80) }, label = { Text("Reset password") }, singleLine = true,
+                supportingText = { Text("Typed to confirm \"Reset all data\" in Settings (case-sensitive). Not a secret: your account can show it any time.") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = {
@@ -128,10 +144,11 @@ fun CreateAccountScreen(onBack: () -> Unit) {
                     f.name.isBlank() -> f.error = "Pick a name."
                     f.password.length < 4 -> f.error = "Use at least 4 characters for the password."
                     f.password != f.password2 -> f.error = "Passwords don't match."
+                    setup && resetPhrase.isBlank() -> f.error = "Pick a reset password (it can stay IWantToDeleteAllData)."
                     else -> {
                         f.busy = true
                         scope.launch {
-                            f.error = SyncManager.createAccount(f.name.trim(), f.color, f.accent, f.password)
+                            f.error = SyncManager.createAccount(f.name.trim(), f.color, f.accent, f.password, if (setup) resetPhrase.trim() else null)
                             f.busy = false
                         }
                     }
@@ -140,9 +157,9 @@ fun CreateAccountScreen(onBack: () -> Unit) {
             enabled = !f.busy,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (f.busy) CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp) else Text("Create account")
+            if (f.busy) CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp) else Text(if (setup) "Set up" else "Create account")
         }
-        TextButton(onClick = onBack) { Text("Back") }
+        if (!setup) TextButton(onClick = onBack) { Text("Back") }
     }
 }
 

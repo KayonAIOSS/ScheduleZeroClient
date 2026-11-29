@@ -178,12 +178,12 @@ fun CompareSheet(date: LocalDate, data: AppData, onDismiss: () -> Unit, onNaviga
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val span = (WorkTime.MAX - WorkTime.MIN).toFloat()
-                        listOf(720 to "12p", 960 to "4p", 1200 to "8p", 1440 to "12a").forEach { (m, label) ->
+                        listOf(360 to "6a", 720 to "12p", 1080 to "6p", 1440 to "12a").forEach { (m, label) ->
                             Text(
                                 label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
-                                modifier = Modifier.offset(x = maxWidth * ((m - WorkTime.MIN) / span) - if (m == 720) 0.dp else 10.dp),
+                                modifier = Modifier.offset(x = maxWidth * ((m - WorkTime.MIN) / span) - if (m == 360) 0.dp else 10.dp),
                             )
                         }
                         Text(

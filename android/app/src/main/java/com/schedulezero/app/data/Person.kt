@@ -14,7 +14,35 @@ data class User(
     /** "#RRGGBB" (any colour, black allowed): the smaller inner circle of the dot. */
     val accent: String,
     val hasPassword: Boolean,
+    /** The server's main account: the only one that may reset all data (not shown anywhere). */
+    val owner: Boolean = false,
 )
+
+/**
+ * Money owed, as the server keeps it. [dir] is from the side of whoever added it ([by]): "owe" =
+ * they owe, "owed" = they are owed. [with] is the other account, or empty with [name] for someone
+ * without one.
+ */
+data class Debt(
+    val id: String,
+    val by: String,
+    val with: String,
+    val name: String,
+    val dir: String,
+    val amount: Double,
+    val note: String,
+    val created: Long,
+    val paid: Long,
+) {
+    fun iOwe(me: String) = (by == me) == (dir == "owe")
+
+    /** The other side's name, from [me]'s side. */
+    fun otherName(me: String): String = when {
+        by != me -> Person(by).displayName
+        with.isNotEmpty() -> Person(with).displayName
+        else -> name
+    }
+}
 
 /**
  * Someone with an account. Accounts live on the server (name, colour, accent), so a Person is just

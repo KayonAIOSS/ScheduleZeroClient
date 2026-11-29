@@ -49,7 +49,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.schedulezero.app.ui.components.rememberNow
 import com.schedulezero.app.ui.screens.HomeScreen
 import com.schedulezero.app.ui.screens.SettingsScreen
-import com.schedulezero.app.ui.screens.WeekScreen
 import com.schedulezero.app.ui.theme.ScheduleZeroTheme
 import com.schedulezero.app.ui.theme.Themes
 import java.time.LocalDate
@@ -94,7 +93,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Routes: "home", "settings", "week:<epochDay>". */
+/** Routes: "home", "settings", "inbox", "pay". */
 @Composable
 private fun AppRoot(repo: ScheduleRepository) {
     val context = LocalContext.current
@@ -125,7 +124,8 @@ private fun AppRoot(repo: ScheduleRepository) {
     val me = data.me
     var creating by rememberSaveable { mutableStateOf(false) }
     if (me == null) {
-        if (creating) CreateAccountScreen(onBack = { creating = false })
+        if (sync.setupNeeded) CreateAccountScreen(onBack = {}, setup = true)
+        else if (creating) CreateAccountScreen(onBack = { creating = false })
         else PersonPickerScreen(onChosen = { SyncManager.choosePerson(it) }, onCreate = { creating = true })
         return
     }
@@ -181,21 +181,13 @@ private fun AppRoot(repo: ScheduleRepository) {
                     requestNotificationPermission = requestNotif,
                 )
 
-                route.startsWith("week:") -> WeekScreen(
-                    initialWeek = LocalDate.ofEpochDay(route.removePrefix("week:").toLong()),
-                    data = data,
-                    now = now,
-                    repo = repo,
-                    onBack = pop,
-                    onEditDay = editDay,
-                    onToggleReminder = toggleReminder,
-                )
-
                 else -> HomeScreen(
                     data = data,
                     now = now,
                     repo = repo,
-                    onOpenWeek = { push("week:${it.weekStart().toEpochDay()}") },
+                    // The day cards on Today replaced the week screen: "enter week" opens the
+                    // first day of that week with nothing entered (Save & next goes on).
+                    onOpenWeek = { editDay(data.firstUnsetDay(it.weekStart())) },
                     onOpenSettings = { push("settings") },
                     onOpenInbox = { push("inbox") },
                     onOpenPay = { push("pay") },

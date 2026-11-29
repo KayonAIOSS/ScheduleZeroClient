@@ -60,11 +60,11 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Work times run 12:00 PM to 2:00 AM the next morning (720..1560 minutes of the work day). */
+/** Work times run 5:00 AM to 2:00 AM the next morning (300..1560 minutes of the work day). */
 object WorkClock {
     fun toClock(work: Int): Int = work % 1440
-    fun toWork(clock: Int): Int = if (clock < 720) clock + 1440 else clock
-    fun ok(clock: Int): Boolean = toWork(clock) in 720..1560
+    fun toWork(clock: Int): Int = if (clock < 300) clock + 1440 else clock
+    fun ok(clock: Int): Boolean = toWork(clock) in 300..1560
 }
 
 /**

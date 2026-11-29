@@ -3,6 +3,9 @@ package com.schedulezero.app.ui.screens
 import com.schedulezero.app.ui.theme.Themes
 import com.schedulezero.app.ui.components.ClockDialog
 import kotlinx.coroutines.launch
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
@@ -336,6 +339,8 @@ fun SettingsScreen(
                 }
             }
 
+            item { ResetGroup(data) }
+
             item {
                 Text(
                     "ScheduleZero ${remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }}",
@@ -638,6 +643,77 @@ private fun ProfileGroup(data: AppData) {
                 }) { Text(if (f.busy) "Saving…" else "Save") }
             },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/**
+ * Reset all data: everyone's accounts, schedules, carpools, messages and debts, on every server.
+ * Only the server's main account can use it; for everyone else it's greyed out.
+ */
+@Composable
+private fun ResetGroup(data: AppData) {
+    val cs = MaterialTheme.colorScheme
+    val owner = data.isOwner
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var text by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var busy by rememberSaveable { mutableStateOf(false) }
+    var phrase by rememberSaveable { mutableStateOf<String?>(null) }
+    Group("Reset all data") {
+        Column(Modifier.padding(16.dp).alpha(if (owner) 1f else 0.5f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Reset all data", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Deletes every account, schedule, carpool, message and debt on both servers. Everyone starts over at setup. To confirm, type the reset password (case-sensitive).",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
+            androidx.compose.material3.OutlinedButton(enabled = owner, onClick = {
+                scope.launch {
+                    val r = SyncManager.resetPhrase()
+                    r.onSuccess { phrase = it }.onFailure { error = it.message }
+                }
+            }) { Text("Show reset password") }
+            OutlinedTextField(
+                value = text, onValueChange = { text = it; error = null }, enabled = owner,
+                label = { Text("Reset password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None),
+            )
+            // Always solid red, whatever the theme.
+            androidx.compose.material3.Button(
+                onClick = {
+                    if (text.isEmpty()) { error = "Type the reset password first."; return@Button }
+                    busy = true
+                    scope.launch {
+                        error = SyncManager.resetAll(text)
+                        busy = false
+                    }
+                },
+                enabled = owner && !busy,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = androidx.compose.ui.graphics.Color(0xFFD32F2F), contentColor = androidx.compose.ui.graphics.Color.White,
+                    disabledContainerColor = androidx.compose.ui.graphics.Color(0x61D32F2F), disabledContentColor = androidx.compose.ui.graphics.Color(0xB3FFFFFF),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (busy) "Resetting…" else "Reset", fontWeight = FontWeight.Bold) }
+            error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+    phrase?.let { p ->
+        AlertDialog(
+            onDismissRequest = { phrase = null },
+            title = { Text("Reset password") },
+            text = {
+                Column {
+                    Text("Type or paste this into the box to reset all data. It's case-sensitive.", style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(
+                            p, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                            modifier = Modifier.padding(top = 12.dp).fillMaxWidth().background(cs.surfaceContainerHighest, RoundedCornerShape(12.dp)).padding(14.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { phrase = null }) { Text("Close") } },
         )
     }
 }

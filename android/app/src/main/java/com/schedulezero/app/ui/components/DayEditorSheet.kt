@@ -240,7 +240,7 @@ private fun DayEditorContent(
             initial = WorkClock.toClock(start),
             use24h = use24,
             allowed = { WorkClock.ok(it) && WorkClock.toWork(it) < WorkTime.MAX },
-            rangeHint = "Shifts start between 12 PM and 2 AM.",
+            rangeHint = "Shifts start between 5 AM and 2 AM.",
             onConfirm = { setStart(WorkClock.toWork(it)); picking = null },
             onDismiss = { picking = null },
         )

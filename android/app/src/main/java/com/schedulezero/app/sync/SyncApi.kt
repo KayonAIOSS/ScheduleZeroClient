@@ -34,6 +34,7 @@ class SyncApi(
         val users: List<User>? = null,
         /** This account's preferences. */
         val prefs: Prefs? = null,
+        val debts: List<com.schedulezero.app.data.Debt>? = null,
     )
 
     /** [applied] < number of days sent means another device edited some of them later. */
@@ -74,7 +75,8 @@ class SyncApi(
         val inbox = json.optJSONArray("inbox")?.let { CarpoolJson.parseInbox(it) }
         val users = json.optJSONArray("users")?.let { AccountJson.parseUsers(it) }
         val prefs = json.optJSONObject("prefs")?.let { AccountJson.parsePrefs(it) }
-        return State(rev, map, serverTime, carpools, inbox, users, prefs)
+        val debts = json.optJSONArray("debts")?.let { AccountJson.parseDebts(it) }
+        return State(rev, map, serverTime, carpools, inbox, users, prefs, debts)
     }
 
     fun upload(token: String, days: Map<LocalDate, SyncedDay>): UploadResult {
@@ -93,12 +95,34 @@ class SyncApi(
         request("POST", "/api/prefs", token = token, body = AccountJson.prefsToJson(prefs))
     }
 
-    /** Everyone's accounts (no sign-in needed). */
-    fun users(): List<User> = AccountJson.parseUsers(request("GET", "/api/users").optJSONArray("users") ?: org.json.JSONArray())
+    /** Everyone's accounts (no sign-in needed), and whether the server still needs setting up. */
+    fun users(): Pair<List<User>, Boolean> {
+        val r = request("GET", "/api/users")
+        return AccountJson.parseUsers(r.optJSONArray("users") ?: org.json.JSONArray()) to r.optBoolean("setup", false)
+    }
+
+    /** The owner's reset password (a confirmation phrase, shown in plain text). */
+    fun resetPhrase(token: String): String = request("GET", "/api/admin/reset-phrase", token = token).optString("phrase")
+
+    /** Deletes all data on every server (owner only). */
+    fun resetAll(token: String, phrase: String) {
+        request("POST", "/api/admin/reset", token = token, body = JSONObject().put("phrase", phrase))
+    }
+
+    fun dismiss(token: String, ids: List<String>) {
+        request("POST", "/api/inbox/dismiss", token = token, body = JSONObject().put("ids", org.json.JSONArray(ids)))
+    }
+
+    /** Adds or changes a debt; returns the server's copy (null if deleted). */
+    fun saveDebt(token: String, debt: JSONObject): com.schedulezero.app.data.Debt? {
+        val r = request("POST", "/api/debts", token = token, body = JSONObject().put("debt", debt))
+        return r.optJSONObject("debt")?.let { AccountJson.parseDebts(org.json.JSONArray().put(it)).firstOrNull() }
+    }
 
     /** A new account with its password. Returns (id, token). Throws [HttpError] 400 with a readable reason. */
-    fun createUser(name: String, color: String, accent: String, password: String): Pair<String, String> {
+    fun createUser(name: String, color: String, accent: String, password: String, resetPhrase: String? = null): Pair<String, String> {
         val body = JSONObject().put("name", name).put("color", color).put("accent", accent).put("password", password)
+            .apply { if (resetPhrase != null) put("resetPhrase", resetPhrase) }
             .put("deviceId", deviceId).put("deviceName", deviceName).put("platform", "android")
         val r = request("POST", "/api/users/create", body = body)
         return r.getString("id") to r.getString("token")

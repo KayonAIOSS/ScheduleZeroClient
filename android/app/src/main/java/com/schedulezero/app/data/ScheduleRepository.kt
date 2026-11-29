@@ -103,7 +103,7 @@ class ScheduleRepository private constructor(private val context: Context) {
 
     fun signOut() = synchronized(lock) {
         updatedAt.clear(); dirty.clear(); pendingRead.clear()
-        commit(_state.value.copy(me = null, plans = emptyMap(), reminderOverrides = emptyMap(), others = emptyMap(), inbox = emptyList(), carpools = emptyList()))
+        commit(_state.value.copy(me = null, plans = emptyMap(), reminderOverrides = emptyMap(), others = emptyMap(), inbox = emptyList(), carpools = emptyList(), debts = emptyList(), breakState = null))
     }
 
     // ---- sync hooks -------------------------------------------------------------------------
@@ -205,6 +205,11 @@ class ScheduleRepository private constructor(private val context: Context) {
     }
 
     fun setBreak(b: BreakState?) = mutate { it.copy(breakState = b) }
+
+    fun setDebts(list: List<Debt>) = mutate { it.copy(debts = list) }
+
+    /** Removes inbox messages here at once (dismissed for good). */
+    fun removeMessages(ids: Collection<String>) = mutate { d -> d.copy(inbox = d.inbox.filter { it.id !in ids }) }
 
     fun dismissSuggestion(key: String) = mutate { it.copy(dismissedSuggestions = it.dismissedSuggestions + key) }
 
@@ -320,12 +325,13 @@ class ScheduleRepository private constructor(private val context: Context) {
             val a = p.getOrNull(0)?.toLongOrNull(); val b = p.getOrNull(1)?.toLongOrNull()
             if (a != null && b != null) BreakState(a, b, p.getOrNull(2)?.toIntOrNull() ?: 0) else null
         }
+        val debts = runCatching { AccountJson.parseDebts(org.json.JSONArray(prefs.getString(KEY_DEBTS, "[]") ?: "[]")) }.getOrDefault(emptyList())
         People.set(users, accountPrefs.nicknames)
         return AppData(
             plans, overrides, settings, Person.fromId(prefs.getString(KEY_ME, null)), others,
             carpools = carpools, inbox = inbox,
             dismissedSuggestions = prefs.getStringSet(KEY_DISMISSED, emptySet()).orEmpty().toSet(),
-            users = users, prefs = accountPrefs, prefsPending = pendingPrefs, breakState = breakState,
+            users = users, prefs = accountPrefs, prefsPending = pendingPrefs, breakState = breakState, debts = debts,
         )
     }
 
@@ -367,6 +373,7 @@ class ScheduleRepository private constructor(private val context: Context) {
             putString(KEY_PREFS, AccountJson.prefsToJson(data.prefs).toString())
             putBoolean(KEY_PREFS_PENDING, data.prefsPending)
             putString(KEY_BREAK, data.breakState?.let { "${it.start}:${it.end}:${it.stage}" })
+            putString(KEY_DEBTS, AccountJson.debtsToJson(data.debts).toString())
             putString(KEY_CARPOOLS, CarpoolJson.carpoolsToJson(data.carpools).toString())
             putString(KEY_INBOX, CarpoolJson.inboxToJson(data.inbox).toString())
             putStringSet(KEY_DISMISSED, data.dismissedSuggestions)
@@ -389,6 +396,7 @@ class ScheduleRepository private constructor(private val context: Context) {
         private const val KEY_PREFS = "accountPrefs"
         private const val KEY_PREFS_PENDING = "accountPrefsPending"
         private const val KEY_BREAK = "break"
+        private const val KEY_DEBTS = "debts"
         private const val KEEP_WEEKS = 12L
 
         @Volatile

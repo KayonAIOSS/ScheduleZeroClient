@@ -63,6 +63,11 @@ import com.schedulezero.app.ui.components.InfoBanner
 import com.schedulezero.app.ui.components.SectionHeader
 import com.schedulezero.app.ui.components.WeekStrip
 import java.time.DayOfWeek
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
+import com.schedulezero.app.ui.components.ClockDialog
+import com.schedulezero.app.ui.components.WorkClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,7 +97,33 @@ fun HomeScreen(
     onToggleReminder: (LocalDate, Boolean) -> Unit,
 ) {
     var askBreak by rememberSaveable { mutableStateOf(false) }
-    if (askBreak) BreakStartDialog(data.settings.use24h, repo) { askBreak = false }
+    var notice by rememberSaveable { mutableStateOf<String?>(null) }
+    var clocking by rememberSaveable { mutableStateOf<String?>(null) } // "in:<epochDay>" / "out:<epochDay>"
+    if (askBreak) BreakStartDialog(data.settings.use24h, repo, onNotice = { notice = it }) { askBreak = false }
+    clocking?.let { c ->
+        val day = LocalDate.ofEpochDay(c.substringAfter(':').toLong())
+        val isIn = c.startsWith("in")
+        val plan = data.workPlan(day)
+        val nowT = LocalDateTime.now()
+        ClockDialog(
+            title = if (isIn) "Clocked in at (early or late)" else "Clocked out at (early or late)",
+            initial = nowT.hour * 60 + nowT.minute,
+            use24h = data.settings.use24h,
+            allowed = { WorkClock.ok(it) },
+            rangeHint = "Shifts run between 5 AM and 2 AM.",
+            confirmLabel = if (isIn) "Clock in" else "Clock out",
+            onConfirm = { m ->
+                val w = WorkClock.toWork(m)
+                if (plan != null) {
+                    val (st, en) = if (isIn) w to plan.end else plan.start to w
+                    if (en > st) repo.setPlan(day, com.schedulezero.app.data.DayPlan.Work(st, en))
+                    else notice = if (isIn) "That's after your shift ends." else "That's before your shift starts."
+                }
+                clocking = null
+            },
+            onDismiss = { clocking = null },
+        )
+    }
     val active = data.activeWorkDate(now)
     val today = now.toLocalDate()
     val thisWeek = active.weekStart()
@@ -126,7 +157,6 @@ fun HomeScreen(
                             Icon(InboxIcon, "Inbox")
                         }
                     }
-                    IconButton(onClick = { onOpenWeek(thisWeek) }) { Icon(Icons.Filled.DateRange, "Week schedule") }
                     IconButton(onClick = onOpenPay) { Icon(PayIcon, "Pay") }
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") }
                 },
@@ -144,7 +174,16 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "hero") {
-                TodayHero(data, active, now, onEdit = { onEditDay(active) }, onToggleReminder = onToggleReminder, onBreak = { askBreak = true })
+                TodayHero(
+                    data, active, now, onEdit = { onEditDay(active) }, onToggleReminder = onToggleReminder, onBreak = { askBreak = true },
+                    onClock = { isIn -> clocking = (if (isIn) "in:" else "out:") + active.toEpochDay() },
+                    onEditDay = onEditDay,
+                )
+            }
+            notice?.let { n ->
+                item(key = "notice") {
+                    InfoBanner(title = "Heads up", body = n) { Button(onClick = { notice = null }) { Text("OK") } }
+                }
             }
             data.breakState?.let { b -> item(key = "break") { BreakPanel(b, repo) } }
 
@@ -202,7 +241,7 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "week") { WeekSummary(data, thisWeek, today, onOpenWeek, onEditDay) }
+            item(key = "week") { WeekSummary(data, thisWeek, today, { onOpenPay() }, onEditDay) }
 
             item(key = "upcoming-header") { SectionHeader("Coming up") }
             val upcoming = (1L..7L).map { active.plusDays(it) }
@@ -264,10 +303,14 @@ private fun TodayHero(
     onEdit: () -> Unit,
     onToggleReminder: (LocalDate, Boolean) -> Unit,
     onBreak: () -> Unit,
+    onClock: (Boolean) -> Unit,
+    onEditDay: (LocalDate) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val use24 = data.settings.use24h
     val plan = data.plans[date]
+    // Once the shift is over and you're home: no carpool or who else is working, just tomorrow.
+    val done = plan is DayPlan.Work && !now.isBefore(data.homeTime(date)!!)
     val isCarryOver = date != now.toLocalDate()
 
     Card(
@@ -290,7 +333,7 @@ private fun TodayHero(
                     color = cs.primary,
                     modifier = Modifier.weight(1f),
                 )
-                CarButton(date, data, Modifier.size(36.dp))
+                if (!done) CarButton(date, data, Modifier.size(36.dp))
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Filled.Edit, "Edit today", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -323,9 +366,15 @@ private fun TodayHero(
                     )
                 }
 
-                is DayPlan.Work -> WorkHero(data, date, plan, now, use24, onToggleReminder, onBreak)
+                is DayPlan.Work -> if (done) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { WorkHero(data, date, plan, now, use24, onToggleReminder, onBreak, onClock) }
+                        Spacer(Modifier.width(12.dp))
+                        TomorrowPreview(data, date.plusDays(1), use24) { onEditDay(date.plusDays(1)) }
+                    }
+                } else WorkHero(data, date, plan, now, use24, onToggleReminder, onBreak, onClock)
             }
-            val rides = Dir.entries.mapNotNull { d -> data.rideSummary(date, d)?.let { "${d.title}: $it" } }
+            val rides = if (done) emptyList() else Dir.entries.mapNotNull { d -> data.rideSummary(date, d)?.let { "${d.title}: $it" } }
             if (rides.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 Row(
@@ -337,7 +386,30 @@ private fun TodayHero(
                     Text(rides.joinToString(" · "), color = cs.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
                 }
             }
-            AlsoWorking(data, date)
+            if (!done) AlsoWorking(data, date)
+        }
+    }
+}
+
+/** Just my own hours tomorrow (nobody else's), shown once today's shift is done. */
+@Composable
+private fun TomorrowPreview(data: AppData, day: LocalDate, use24: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .widthIn(min = 110.dp)
+            .background(cs.surfaceContainerHighest, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text("TOMORROW", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        when (val p = data.plans[day]) {
+            is DayPlan.Work -> {
+                Text(Fmt.workMinutes(p.start, use24), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("– " + Fmt.workMinutes(p.end, use24), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+            DayPlan.Off -> Text("Day off", style = MaterialTheme.typography.titleMedium)
+            null -> Text("Not set", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         }
     }
 }
@@ -380,6 +452,7 @@ private fun WorkHero(
     use24: Boolean,
     onToggleReminder: (LocalDate, Boolean) -> Unit,
     onBreak: () -> Unit,
+    onClock: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val leave = data.leaveTime(date)!!
@@ -427,11 +500,19 @@ private fun WorkHero(
         }
     }
 
+    if (!now.isBefore(home)) {
+        Text(
+            "${Fmt.duration(plan.lengthMinutes.toLong())} shift · ${Fmt.shift(plan, use24)}",
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+        )
+        return
+    }
     Spacer(Modifier.height(18.dp))
+    // Start and End can be tapped to clock in or out early (or late).
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TimeTile("Leave", leave, date, use24, Modifier.weight(1f))
-        TimeTile("Start", start, date, use24, Modifier.weight(1f), emphasize = true)
-        TimeTile("End", end, date, use24, Modifier.weight(1f), emphasize = true)
+        TimeTile("Start", start, date, use24, Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { onClock(true) }, emphasize = true)
+        TimeTile("End", end, date, use24, Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { onClock(false) }, emphasize = true)
         TimeTile("Home", home, date, use24, Modifier.weight(1f))
     }
 

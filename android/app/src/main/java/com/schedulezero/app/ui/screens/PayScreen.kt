@@ -39,6 +39,17 @@ import com.schedulezero.app.data.Fmt
 import com.schedulezero.app.data.weekStart
 import com.schedulezero.app.sync.SyncManager
 import java.time.LocalDateTime
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.launch
 
 /** "18,50" and "18.50" both mean 18.5. Empty or nonsense = no rate. */
 fun parseRate(text: String): Double? =
@@ -74,6 +85,7 @@ fun PayScreen(data: AppData, now: LocalDateTime, onBack: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { WeekCard(data, thisWeek) }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
@@ -148,6 +160,164 @@ fun PayScreen(data: AppData, now: LocalDateTime, onBack: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            item { SectionTitle("Debts") }
+            item { Debts(data) }
+        }
+    }
+}
+
+/** One week at a time: hours and gross pay (take-home would need tax details the app doesn't have). */
+@Composable
+private fun WeekCard(data: AppData, thisWeek: java.time.LocalDate) {
+    val cs = MaterialTheme.colorScheme
+    var off by rememberSaveable { mutableStateOf(0) }
+    val w = thisWeek.plusWeeks(off.toLong())
+    val minutes = data.weekMinutes(w).toLong()
+    val gross = data.prefs.hourlyRate?.let { Fmt.money(it * minutes / 60.0) } ?: "Add your rate"
+    val rel = when (off) {
+        0 -> "This week"
+        1 -> "Next week"
+        -1 -> "Last week"
+        else -> if (off > 1) "In $off weeks" else "${-off} weeks ago"
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { off-- }, enabled = off > -8) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous week") }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(rel, style = MaterialTheme.typography.titleLarge)
+                    Text(Fmt.weekRange(w), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                }
+                IconButton(onClick = { off++ }, enabled = off < 8) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next week") }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(Fmt.hours(minutes.toInt()), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("hours", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(gross, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("gross pay", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            }
+            if (off != 0) TextButton(onClick = { off = 0 }, modifier = Modifier.fillMaxWidth()) { Text("Back to this week") }
+        }
+    }
+}
+
+/** Who owes whom. People with accounts see the same debt and either can mark it paid. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Debts(data: AppData) {
+    val cs = MaterialTheme.colorScheme
+    val me = data.me?.id ?: return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    fun send(o: org.json.JSONObject, after: () -> Unit = {}) {
+        scope.launch {
+            error = SyncManager.saveDebt(o)
+            if (error == null) after()
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Totals per person, unpaid only (positive = they owe me).
+        val totals = data.debts.filter { it.paid == 0L }.groupBy { it.otherName(me) }
+            .mapValues { (_, l) -> l.sumOf { if (it.iOwe(me)) -it.amount else it.amount } }.filterValues { kotlin.math.abs(it) >= 0.005 }
+        if (totals.isNotEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    totals.forEach { (n, t) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            Text(n, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(
+                                if (t > 0) "owes you ${Fmt.money(t)}" else "you owe ${Fmt.money(-t)}",
+                                fontWeight = FontWeight.SemiBold, color = if (t > 0) cs.primary else cs.error,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (data.debts.isNotEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    data.debts.forEachIndexed { i, d ->
+                        if (i > 0) HorizontalDivider(color = cs.outlineVariant)
+                        val paid = d.paid != 0L
+                        val who = d.otherName(me)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).alpha(if (paid) 0.55f else 1f)) {
+                                Text(
+                                    (if (d.iOwe(me)) "You owe $who" else "$who owes you") + " · " + Fmt.money(d.amount),
+                                    fontWeight = FontWeight.SemiBold,
+                                    textDecoration = if (paid) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+                                )
+                                Text(
+                                    (if (paid) "Paid" else "Not paid yet") + if (d.note.isNotEmpty()) " · ${d.note}" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                )
+                            }
+                            if (paid) TextButton(onClick = { send(org.json.JSONObject().put("id", d.id).put("paid", 0)) }) { Text("Not paid") }
+                            else FilledTonalButton(onClick = { send(org.json.JSONObject().put("id", d.id).put("paid", System.currentTimeMillis())) }) { Text("Paid") }
+                            if (d.by == me) TextButton(onClick = { send(org.json.JSONObject().put("id", d.id).put("deleted", System.currentTimeMillis())) }) { Text("Delete") }
+                        }
+                    }
+                }
+            }
+        }
+        var adding by rememberSaveable { mutableStateOf(false) }
+        if (!adding) {
+            if (data.debts.isEmpty()) {
+                Text("Keep track of money between you and others: gas money, lunch, a loan.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            }
+            FilledTonalButton(onClick = { adding = true }) { Text("Add a debt") }
+        } else {
+            val others = data.otherPeople()
+            var with by rememberSaveable { mutableStateOf(others.firstOrNull()?.id ?: "") }
+            var name by rememberSaveable { mutableStateOf("") }
+            var dir by rememberSaveable { mutableStateOf("owed") }
+            var amount by rememberSaveable { mutableStateOf("") }
+            var note by rememberSaveable { mutableStateOf("") }
+            Card(colors = CardDefaults.cardColors(containerColor = cs.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("New debt", style = MaterialTheme.typography.titleMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        others.forEach { p ->
+                            FilterChip(selected = with == p.id, onClick = { with = p.id }, label = { Text(p.displayName) },
+                                leadingIcon = { com.schedulezero.app.ui.components.PersonDot(p, 10.dp) })
+                        }
+                        FilterChip(selected = with.isEmpty(), onClick = { with = "" }, label = { Text("Someone else") })
+                    }
+                    if (with.isEmpty()) {
+                        OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("Name (only you see this one)") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        listOf("owed" to "They owe me", "owe" to "I owe them").forEachIndexed { i, (v, l) ->
+                            SegmentedButton(selected = dir == v, onClick = { dir = v }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(l) }
+                        }
+                    }
+                    OutlinedTextField(value = amount, onValueChange = { amount = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(9) },
+                        label = { Text("Amount") }, prefix = { Text("$") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = note, onValueChange = { note = it.take(140) }, label = { Text("Note (optional)") },
+                        placeholder = { Text("e.g. gas Friday") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { adding = false; error = null }) { Text("Cancel") }
+                        Button(onClick = {
+                            val a = parseRate(amount)
+                            when {
+                                a == null -> error = "Enter an amount, like 12.50."
+                                with.isEmpty() && name.isBlank() -> error = "Who is it with?"
+                                else -> send(
+                                    org.json.JSONObject().put("with", with).put("name", name.trim()).put("dir", dir).put("amount", a).put("note", note.trim()),
+                                ) { adding = false; amount = ""; note = ""; name = "" }
+                            }
+                        }) { Text("Add") }
+                    }
+                }
             }
         }
     }

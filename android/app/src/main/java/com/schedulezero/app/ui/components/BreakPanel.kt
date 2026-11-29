@@ -49,14 +49,19 @@ object Breaks {
      * Starts a 30-minute break at [clockMinutes] (minutes after midnight) today. A time more than
      * an hour ahead means it started before midnight (yesterday).
      */
-    fun start(repo: ScheduleRepository, clockMinutes: Int) {
+    fun start(repo: ScheduleRepository, clockMinutes: Int): Boolean {
         val now = LocalDateTime.now()
         var at = now.toLocalDate().atStartOfDay().plusMinutes(clockMinutes.toLong())
         if (at.isAfter(now.plusHours(1))) at = at.minusDays(1)
         val start = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        // Put in after the fact: the 30 minutes are already up, so you're most likely back at work.
+        if (start + BreakState.LENGTH_MS <= System.currentTimeMillis()) return false
         val b = BreakState(start, start + BreakState.LENGTH_MS)
         repo.setBreak(b.copy(stage = b.stageAt(System.currentTimeMillis())))
+        return true
     }
+
+    const val ALREADY_OVER = "That break is already over (30 minutes have passed), so you've probably clocked back in. No timer started."
 }
 
 /** The running break: green, then yellow under 5 minutes, then red at 1 minute. */
@@ -117,14 +122,14 @@ fun BreakPanel(b: BreakState, repo: ScheduleRepository, modifier: Modifier = Mod
 
 /** The ask before a break: when did it start? (now unless changed). */
 @Composable
-fun BreakStartDialog(use24h: Boolean, repo: ScheduleRepository, onDone: () -> Unit) {
+fun BreakStartDialog(use24h: Boolean, repo: ScheduleRepository, onNotice: (String) -> Unit = {}, onDone: () -> Unit) {
     val now = remember { LocalDateTime.now() }
     ClockDialog(
         title = "Start a 30-minute break at",
         initial = now.hour * 60 + now.minute,
         use24h = use24h,
         confirmLabel = "Start break",
-        onConfirm = { Breaks.start(repo, it); onDone() },
+        onConfirm = { if (!Breaks.start(repo, it)) onNotice(Breaks.ALREADY_OVER); onDone() },
         onDismiss = onDone,
     )
 }

@@ -105,6 +105,7 @@ fun InboxScreen(data: AppData, onBack: () -> Unit, onOpen: (InboxMessage) -> Uni
                         Text(m.body, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                             if (unread) TextButton(onClick = { SyncManager.markRead(listOf(m.id)) }) { Text("Mark as read") }
+                            else TextButton(onClick = { SyncManager.dismissMessages(listOf(m.id)) }) { Text("Dismiss") }
                             FilledTonalButton(onClick = { onOpen(m) }) { Text("Open") }
                         }
                     }

@@ -76,6 +76,8 @@ object SyncManager {
     }
 
     data class Status(
+        /** The server has no accounts yet: the app shows setup. */
+        val setupNeeded: Boolean = false,
         val connection: Connection = Connection.Offline,
         val auth: Auth = Auth.NoPerson,
         val lastSync: Long? = null,
@@ -361,7 +363,9 @@ object SyncManager {
     suspend fun loadUsers(): Boolean = withContext(Dispatchers.IO) {
         for (url in servers()) {
             try {
-                repo.applyServerAccount(api(url).users(), null)
+                val (users, setup) = api(url).users()
+                repo.applyServerAccount(users, null)
+                _status.update { it.copy(setupNeeded = setup) }
                 return@withContext true
             } catch (e: Exception) {
                 Log.d(TAG, "users: $url unreachable: $e")
@@ -375,15 +379,15 @@ object SyncManager {
         runCatching { org.json.JSONObject(e.message?.substringAfter(": ") ?: "").optString("error") }.getOrNull()?.ifEmpty { null }
 
     /** Creates an account with its password and signs this phone in as it. Returns null or an error to show. */
-    suspend fun createAccount(name: String, color: String, accent: String, password: String): String? = withContext(Dispatchers.IO) {
+    suspend fun createAccount(name: String, color: String, accent: String, password: String, resetPhrase: String? = null): String? = withContext(Dispatchers.IO) {
         for (url in servers()) {
             try {
-                val (id, token) = api(url).createUser(name, color, accent, password)
+                val (id, token) = api(url).createUser(name, color, accent, password, resetPhrase)
                 clearAllTokens()
                 repo.setMe(Person(id))
                 setToken(url, token)
-                runCatching { repo.applyServerAccount(api(url).users(), null) }
-                _status.update { it.copy(auth = Auth.SignedIn, connection = Connection.Online, activeServer = url, passwordSkipped = false) }
+                runCatching { repo.applyServerAccount(api(url).users().first, null) }
+                _status.update { it.copy(setupNeeded = false, auth = Auth.SignedIn, connection = Connection.Online, activeServer = url, passwordSkipped = false) }
                 wakeUp()
                 return@withContext null
             } catch (e: HttpError) {
@@ -393,6 +397,51 @@ object SyncManager {
             }
         }
         "Can't reach a server. Accounts are made online, so try again when you're connected."
+    }
+
+    /** Runs [call] with a token on the first server that answers. Server refusals come back as Err text. */
+    private suspend fun <T> withServer(call: (SyncApi, String) -> T): Result<T> = withContext(Dispatchers.IO) {
+        var err: String = "Can't reach the server right now."
+        for (url in servers()) {
+            val t = tokenFor(url) ?: continue
+            try {
+                return@withContext Result.success(call(api(url), t))
+            } catch (e: HttpError) {
+                if (e.code == 401) { setToken(url, null); continue }
+                return@withContext Result.failure(Exception(reason(e) ?: "The server said no. Try again."))
+            } catch (e: Exception) {
+                Log.d(TAG, "$url unreachable: $e")
+            }
+        }
+        Result.failure(Exception(err))
+    }
+
+    /** The reset password, for the owner to read. */
+    suspend fun resetPhrase(): Result<String> = withServer { a, t -> a.resetPhrase(t) }
+
+    /** Deletes all data on every server; this phone starts over at setup. Returns null or an error. */
+    suspend fun resetAll(phrase: String): String? {
+        val r = withServer { a, t -> a.resetAll(t, phrase) }
+        if (r.isFailure) return r.exceptionOrNull()?.message
+        withContext(Dispatchers.Main) { signOut() }
+        loadUsers()
+        return null
+    }
+
+    /** Removes read messages for good (here at once, on the server now). */
+    fun dismissMessages(ids: List<String>) {
+        repo.removeMessages(ids)
+        ids.forEach { Notifications.cancelMessage(app, it) }
+        scope.launch { withServer { a, t -> a.dismiss(t, ids) } }
+    }
+
+    /** Adds or changes a debt. Returns null or an error to show. */
+    suspend fun saveDebt(debt: org.json.JSONObject): String? {
+        val r = withServer { a, t -> a.saveDebt(t, debt) }
+        r.getOrNull()?.let { d -> repo.setDebts(listOf(d) + repo.current.debts.filter { it.id != d.id }) }
+        if (r.isSuccess && debt.optLong("deleted", 0) != 0L) repo.setDebts(repo.current.debts.filter { it.id != debt.optString("id") })
+        if (r.isSuccess) wakeUp()
+        return r.exceptionOrNull()?.message
     }
 
     /** Changes my name / colour / accent on the server. Returns null or an error to show. */
@@ -509,7 +558,18 @@ object SyncManager {
                 val t = tokenFor(url)
                 try {
                     if (t == null) {
-                        val has = api(url).authStatus(me)
+                        val has = try {
+                            api(url).authStatus(me)
+                        } catch (e: HttpError) {
+                            if (e.code == 400) {
+                                // The account is gone (all data was reset): back to "Who's this?".
+                                withContext(Dispatchers.Main) { signOut() }
+                                loadUsers()
+                                reached = true
+                                break
+                            }
+                            throw e
+                        }
                         currentCoroutineContext().ensureActive()
                         setNeedsPassword(has, url)
                         reached = true
@@ -572,6 +632,7 @@ object SyncManager {
         state.people?.let { repo.applyServer(it) }
         // Accounts, and my preferences: a newer change from another device wins.
         if (state.users != null || state.prefs != null) repo.applyServerAccount(state.users, state.prefs)
+        state.debts?.let { repo.setDebts(it) }
         if (state.carpools != null || state.inbox != null) {
             repo.applyServerExtras(state.carpools, state.inbox)
             notifyNewMessages()

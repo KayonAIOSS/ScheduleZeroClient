@@ -207,7 +207,7 @@ fun ScanSheet(week: LocalDate, data: AppData, repo: ScheduleRepository, onDismis
             initial = WorkClock.toClock(if (isStart) d.start else d.end),
             use24h = use24,
             allowed = { WorkClock.ok(it) && if (isStart) WorkClock.toWork(it) < WorkTime.MAX else WorkClock.toWork(it) > d.start },
-            rangeHint = if (isStart) "Shifts start between 12 PM and 2 AM." else "The end has to be after the start, by 2 AM at the latest.",
+            rangeHint = if (isStart) "Shifts start between 5 AM and 2 AM." else "The end has to be after the start, by 2 AM at the latest.",
             onConfirm = { c ->
                 val w = WorkClock.toWork(c)
                 days[i] = if (isStart) d.copy(start = w, end = maxOf(d.end, w + 15).coerceAtMost(WorkTime.MAX)) else d.copy(end = w)

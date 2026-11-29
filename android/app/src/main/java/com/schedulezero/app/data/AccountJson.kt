@@ -9,12 +9,29 @@ object AccountJson {
         val o = a.optJSONObject(i) ?: return@mapNotNull null
         val id = o.optString("id").ifEmpty { return@mapNotNull null }
         val color = o.optString("color", "#9E9E9E")
-        User(id, o.optString("name", id), color, o.optString("accent", "").ifEmpty { color }, o.optBoolean("hasPassword", true))
+        User(id, o.optString("name", id), color, o.optString("accent", "").ifEmpty { color }, o.optBoolean("hasPassword", true), o.optBoolean("owner", false))
     }
 
     fun usersToJson(list: List<User>): JSONArray = JSONArray().apply {
         list.forEach { u ->
-            put(JSONObject().put("id", u.id).put("name", u.name).put("color", u.color).put("accent", u.accent).put("hasPassword", u.hasPassword))
+            put(JSONObject().put("id", u.id).put("name", u.name).put("color", u.color).put("accent", u.accent).put("hasPassword", u.hasPassword).put("owner", u.owner))
+        }
+    }
+
+    fun parseDebts(a: JSONArray): List<Debt> = (0 until a.length()).mapNotNull { i ->
+        val o = a.optJSONObject(i) ?: return@mapNotNull null
+        if (o.optLong("deleted", 0) != 0L) return@mapNotNull null
+        Debt(
+            id = o.optString("id").ifEmpty { return@mapNotNull null }, by = o.optString("by"), with = o.optString("with"),
+            name = o.optString("name"), dir = o.optString("dir", "owed"), amount = o.optDouble("amount", 0.0),
+            note = o.optString("note"), created = o.optLong("created", 0), paid = o.optLong("paid", 0),
+        )
+    }
+
+    fun debtsToJson(list: List<Debt>): JSONArray = JSONArray().apply {
+        list.forEach { d ->
+            put(JSONObject().put("id", d.id).put("by", d.by).put("with", d.with).put("name", d.name).put("dir", d.dir)
+                .put("amount", d.amount).put("note", d.note).put("created", d.created).put("paid", d.paid))
         }
     }
 
