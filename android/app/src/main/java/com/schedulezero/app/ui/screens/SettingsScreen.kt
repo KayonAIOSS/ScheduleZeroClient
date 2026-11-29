@@ -1,6 +1,10 @@
 package com.schedulezero.app.ui.screens
 
 import com.schedulezero.app.ui.theme.Themes
+import com.schedulezero.app.ui.components.ClockDialog
+import kotlinx.coroutines.launch
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
@@ -124,10 +128,11 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { AccountGroup(data, onSignOut = { confirmSignOut = true }) }
+            item { ProfileGroup(data) }
 
             item {
                 Group("Appearance") {
-                    ThemePicker(Themes.find(s.theme, s.darkMode).id) { SyncManager.setTheme(it) }
+                    ThemePicker(data)
                     Divider()
                     ToggleRow("24-hour clock", "Show 16:00 instead of 4:00 PM", s.use24h) { v ->
                         repo.updateSettings { it.copy(use24h = v) }
@@ -252,14 +257,22 @@ fun SettingsScreen(
                     }
                     if (s.weeklyPrompt) {
                         Divider()
-                        StepperRow(
-                            "Sunday at",
-                            Fmt.time(LocalTime.of(s.weeklyPromptMinutes / 60, s.weeklyPromptMinutes % 60), s.use24h),
-                            canDec = s.weeklyPromptMinutes > 6 * 60,
-                            canInc = s.weeklyPromptMinutes < 23 * 60 + 45,
-                            onDec = { repo.updateSettings { it.copy(weeklyPromptMinutes = it.weeklyPromptMinutes - 15) } },
-                            onInc = { repo.updateSettings { it.copy(weeklyPromptMinutes = it.weeklyPromptMinutes + 15) } },
-                        )
+                        var pickWeekly by rememberSaveable { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Sunday at", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            FilledTonalButton(onClick = { pickWeekly = true }) {
+                                Text(Fmt.time(LocalTime.of(s.weeklyPromptMinutes / 60, s.weeklyPromptMinutes % 60), s.use24h))
+                            }
+                        }
+                        if (pickWeekly) {
+                            ClockDialog(
+                                title = "Sunday reminder at",
+                                initial = s.weeklyPromptMinutes,
+                                use24h = s.use24h,
+                                onConfirm = { m -> repo.updateSettings { it.copy(weeklyPromptMinutes = m) }; pickWeekly = false },
+                                onDismiss = { pickWeekly = false },
+                            )
+                        }
                     }
                 }
             }
@@ -301,7 +314,7 @@ fun SettingsScreen(
             }
 
             item {
-                Group("Commute & pay") {
+                Group("Commute") {
                     StepperRow(
                         "Drive time",
                         "${s.commuteMinutes} min",
@@ -310,25 +323,10 @@ fun SettingsScreen(
                         onDec = { repo.updateSettings { it.copy(commuteMinutes = it.commuteMinutes - 5) } },
                         onInc = { repo.updateSettings { it.copy(commuteMinutes = it.commuteMinutes + 5) } },
                     )
-                    Divider()
-                    var rateText by rememberSaveable { mutableStateOf(s.hourlyRate?.let { "%.2f".format(it) } ?: "") }
-                    OutlinedTextField(
-                        value = rateText,
-                        onValueChange = { t ->
-                            val clean = t.filter { it.isDigit() || it == '.' }.take(8)
-                            rateText = clean
-                            val v = clean.toDoubleOrNull()?.takeIf { it > 0 }
-                            repo.updateSettings { it.copy(hourlyRate = v) }
-                        },
-                        label = { Text("Hourly pay (optional)") },
-                        prefix = { Text("$") },
-                        supportingText = { Text("Shows estimated weekly pay. Leave blank to hide.") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    )
                 }
             }
+
+            item { NicknamesGroup(data) }
 
             item {
                 Group("Data") {
@@ -514,8 +512,10 @@ private fun AccountGroup(data: AppData, onSignOut: () -> Unit) {
                 val dirty = primary.trim().trimEnd('/') != status.primary || secondary.trim().trimEnd('/') != status.secondary
                 TextButton(onClick = { SyncManager.setServers(primary, secondary) }, enabled = dirty) { Text("Save") }
             }
-            val isDefault = status.primary == SyncManager.DEFAULT_PRIMARY && status.secondary == SyncManager.DEFAULT_SECONDARY
-            TextButton(onClick = { SyncManager.resetServers() }, enabled = !isDefault) { Text("Reset both to defaults") }
+            if (SyncManager.DEFAULT_PRIMARY.isNotEmpty()) {
+                val isDefault = status.primary == SyncManager.DEFAULT_PRIMARY && status.secondary == SyncManager.DEFAULT_SECONDARY
+                TextButton(onClick = { SyncManager.resetServers() }, enabled = !isDefault) { Text("Reset both to built-in servers") }
+            }
         }
         Divider()
         ActionRow("Switch person", "Sign this device in as someone else.", "Switch") { onSignOut() }
@@ -523,40 +523,158 @@ private fun AccountGroup(data: AppData, onSignOut: () -> Unit) {
 }
 
 
-/** Theme swatches. The choice is saved on this phone and on your account, so it follows you. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Theme: base tabs, accent swatches and style. Saved on the account, so it follows you. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ThemePicker(selected: String, onPick: (String) -> Unit) {
+private fun ThemePicker(data: AppData) {
     val cs = MaterialTheme.colorScheme
+    val current = Themes.parse(data.prefs.theme, data.settings.darkMode)
+    var tab by rememberSaveable { mutableStateOf(current.base.id) }
+    val base = Themes.bases.firstOrNull { it.id == tab } ?: Themes.bases[0]
     Column(Modifier.padding(16.dp)) {
         Text("Theme", style = MaterialTheme.typography.titleMedium)
-        Text("Saved to your account, so it's the same on every device.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        Text(
+            "Saved to your account, so it's the same on every device. Now: ${current.base.name} · ${current.accent.name} · ${current.style.name}",
+            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Themes.bases.forEachIndexed { i, b ->
+                SegmentedButton(
+                    selected = b.id == base.id, onClick = { tab = b.id },
+                    shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, Themes.bases.size),
+                    icon = {},
+                ) { Text(b.name, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Themes.all.forEach { t ->
-                val on = t.id == selected
+            Themes.accents.forEach { ac ->
+                val t = Themes.build(base, ac, current.style)
+                val on = current.base.id == base.id && current.accent.id == ac.id
                 Column(
                     Modifier
-                        .width(72.dp)
+                        .width(64.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .border(if (on) 2.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, RoundedCornerShape(14.dp))
-                        .clickable { onPick(t.id) }
+                        .clickable { SyncManager.setTheme("${base.id}:${ac.id}:${current.style.id}") }
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(t.bg).border(1.dp, t.outlineV, CircleShape),
+                        Modifier.size(38.dp).clip(CircleShape).background(t.bg).border(1.dp, t.outlineV, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(t.primary))
+                        Box(Modifier.size(20.dp).clip(CircleShape).background(t.primary))
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(t.name, style = MaterialTheme.typography.labelSmall, color = if (on) cs.primary else cs.onSurface)
+                    Text(ac.name, style = MaterialTheme.typography.labelSmall, color = if (on) cs.primary else cs.onSurface)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Style", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        Themes.styles.forEach { st ->
+            val on = current.style.id == st.id
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(if (on) 2.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, RoundedCornerShape(14.dp))
+                    .clickable { SyncManager.setTheme("${current.base.id}:${current.accent.id}:${st.id}") }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Column {
+                    Text(st.name, style = MaterialTheme.typography.titleSmall, color = if (on) cs.primary else cs.onSurface)
+                    Text(st.blurb, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
         }
     }
 }
+
+/** My name, colour and accent (kept on the server). */
+@Composable
+private fun ProfileGroup(data: AppData) {
+    val me = data.me ?: return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var editing by rememberSaveable { mutableStateOf(false) }
+    Group("Profile") {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            PersonDot(me, 36.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(me.realName, style = MaterialTheme.typography.titleMedium)
+                Text("Your name and colours, as everyone sees them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(onClick = { editing = true }) { Text("Edit") }
+        }
+        if (!me.hasPassword) {
+            Divider()
+            ActionRow("User with no password", "Please reset your password.", "Set") { SyncManager.refreshAuthState() }
+        }
+    }
+    if (editing) {
+        val f = androidx.compose.runtime.remember { com.schedulezero.app.ui.components.AccountFormState(me.realName, me.user?.color, me.user?.accent) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Edit profile") },
+            text = { Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { com.schedulezero.app.ui.components.AccountFormFields(f, withPassword = false) } },
+            confirmButton = {
+                TextButton(enabled = !f.busy, onClick = {
+                    if (f.name.isBlank()) { f.error = "Pick a name."; return@TextButton }
+                    f.busy = true
+                    scope.launch {
+                        val err = SyncManager.updateProfile(
+                            org.json.JSONObject().put("name", f.name.trim()).put("color", f.color).put("accent", f.accent),
+                        )
+                        f.busy = false
+                        if (err == null) editing = false else f.error = err
+                    }
+                }) { Text(if (f.busy) "Saving…" else "Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** What I call everyone else. Only I see these. */
+@Composable
+private fun NicknamesGroup(data: AppData) {
+    val others = data.otherPeople()
+    if (others.isEmpty()) return
+    Group("Nicknames") {
+        Text(
+            "What you call people in this app. Only you see these. Leave blank to use their name.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        )
+        others.forEach { p ->
+            var text by rememberSaveable(p.id) { mutableStateOf(data.prefs.nicknames[p.id] ?: "") }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PersonDot(p, 22.dp)
+                Spacer(Modifier.width(12.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { t ->
+                        text = t.take(24)
+                        SyncManager.updatePrefs { pr ->
+                            val n = pr.nicknames.toMutableMap()
+                            if (text.isBlank()) n.remove(p.id) else n[p.id] = text.trim()
+                            pr.copy(nicknames = n)
+                        }
+                    },
+                    label = { Text(p.realName) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+

@@ -1,6 +1,9 @@
 package com.schedulezero.app.sync
 
+import com.schedulezero.app.data.AccountJson
 import com.schedulezero.app.data.Carpool
+import com.schedulezero.app.data.Prefs
+import com.schedulezero.app.data.User
 import com.schedulezero.app.data.CarpoolJson
 import com.schedulezero.app.data.DayPlan
 import com.schedulezero.app.data.InboxMessage
@@ -28,9 +31,9 @@ class SyncApi(
         val serverTime: Long = 0,
         val carpools: List<Carpool>? = null,
         val inbox: List<InboxMessage>? = null,
-        /** This account's theme from the server, and when it was set. */
-        val theme: String? = null,
-        val themeUpdated: Long = 0,
+        val users: List<User>? = null,
+        /** This account's preferences. */
+        val prefs: Prefs? = null,
     )
 
     /** [applied] < number of days sent means another device edited some of them later. */
@@ -60,7 +63,7 @@ class SyncApi(
         val serverTime = json.optLong("serverTime", 0)
         if (json.optBoolean("unchanged")) return State(rev, null, serverTime)
         val people = json.getJSONObject("people")
-        val map = Person.entries.associateWith { p ->
+        val map = people.keys().asSequence().mapNotNull { Person.fromId(it) }.associateWith { p ->
             val days = people.optJSONObject(p.id) ?: JSONObject()
             days.keys().asSequence().mapNotNull { key ->
                 val d = runCatching { LocalDate.parse(key) }.getOrNull() ?: return@mapNotNull null
@@ -69,8 +72,9 @@ class SyncApi(
         }
         val carpools = json.optJSONArray("carpools")?.let { CarpoolJson.parseCarpools(it) }
         val inbox = json.optJSONArray("inbox")?.let { CarpoolJson.parseInbox(it) }
-        val prefs = json.optJSONObject("prefs")
-        return State(rev, map, serverTime, carpools, inbox, prefs?.optString("theme"), prefs?.optLong("updated", 0) ?: 0)
+        val users = json.optJSONArray("users")?.let { AccountJson.parseUsers(it) }
+        val prefs = json.optJSONObject("prefs")?.let { AccountJson.parsePrefs(it) }
+        return State(rev, map, serverTime, carpools, inbox, users, prefs)
     }
 
     fun upload(token: String, days: Map<LocalDate, SyncedDay>): UploadResult {
@@ -84,10 +88,30 @@ class SyncApi(
     fun carpool(token: String, body: JSONObject): Carpool? =
         request("POST", "/api/carpool", token = token, body = body).optJSONObject("carpool")?.let { CarpoolJson.parseCarpool(it) }
 
-    /** Saves this account's theme on the server (the most recent change wins). */
-    fun setPrefs(token: String, theme: String, updated: Long) {
-        request("POST", "/api/prefs", token = token, body = JSONObject().put("theme", theme).put("updated", updated))
+    /** Saves this account's preferences on the server (the most recent change wins). */
+    fun setPrefs(token: String, prefs: Prefs) {
+        request("POST", "/api/prefs", token = token, body = AccountJson.prefsToJson(prefs))
     }
+
+    /** Everyone's accounts (no sign-in needed). */
+    fun users(): List<User> = AccountJson.parseUsers(request("GET", "/api/users").optJSONArray("users") ?: org.json.JSONArray())
+
+    /** A new account with its password. Returns (id, token). Throws [HttpError] 400 with a readable reason. */
+    fun createUser(name: String, color: String, accent: String, password: String): Pair<String, String> {
+        val body = JSONObject().put("name", name).put("color", color).put("accent", accent).put("password", password)
+            .put("deviceId", deviceId).put("deviceName", deviceName).put("platform", "android")
+        val r = request("POST", "/api/users/create", body = body)
+        return r.getString("id") to r.getString("token")
+    }
+
+    /** Changes my name / colour / accent. Returns the new account list. */
+    fun updateUser(token: String, fields: JSONObject): List<User> =
+        AccountJson.parseUsers(request("POST", "/api/users/update", token = token, body = fields).optJSONArray("users") ?: org.json.JSONArray())
+
+    /** Reads a photo of the paper schedule. Returns the server's answer ({"days": ...} or {"error": ...}). */
+    fun ocr(token: String, imageBase64: String, name: String, week: LocalDate): JSONObject =
+        request("POST", "/api/ocr", token = token, body = JSONObject().put("image", imageBase64).put("name", name).put("week", week.toString()),
+            readTimeoutMs = 90_000)
 
     /** Marks inbox messages read; null = all of them. */
     fun markRead(token: String, ids: List<String>?) {

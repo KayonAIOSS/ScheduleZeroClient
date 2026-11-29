@@ -55,12 +55,12 @@ import java.util.concurrent.TimeUnit
  * - Passwords and logins sync between the servers; the app still keeps a token per server.
  */
 object SyncManager {
-    const val DEFAULT_PRIMARY = "https://debian-server.taile1c14.ts.net"
-    /** debian-server's plain-http address before it got https through Tailscale. */
-    private const val OLD_PRIMARY = "http://100.93.228.123:8787"
-    const val DEFAULT_SECONDARY = "https://pciememorycontroller.com/ScheduleZero"
-    /** The backup's address before it moved under /ScheduleZero. */
-    private const val OLD_SECONDARY = "https://pciememorycontroller.com"
+    /**
+     * Built-in server addresses come from `local.properties` (sz.primary / sz.secondary) at build
+     * time and are not in the source code. Empty = the person types them in Settings.
+     */
+    val DEFAULT_PRIMARY: String = com.schedulezero.app.BuildConfig.SZ_PRIMARY
+    val DEFAULT_SECONDARY: String = com.schedulezero.app.BuildConfig.SZ_SECONDARY
     private const val LONG_POLL_SECONDS = 25
     private const val TAG = "SZSync"
 
@@ -142,22 +142,22 @@ object SyncManager {
         app = context.applicationContext
         prefs = app.getSharedPreferences("schedulezero_sync", Context.MODE_PRIVATE)
         SyncClock.init(prefs)
-        // debian-server moved to https (same server, so the login carries over).
-        val savedPrimary = prefs.getString("server", null)
-        if (savedPrimary == null || savedPrimary == OLD_PRIMARY) {
+        // Built-in addresses changed with this build: servers still on the old built-in ones move to
+        // the new ones (addresses someone typed in themselves stay). Before 1.5 there was no record
+        // of the old built-ins, so those phones take the new ones once.
+        val lastP = prefs.getString("builtinPrimary", null)
+        val lastS = prefs.getString("builtinSecondary", null)
+        if (lastP != DEFAULT_PRIMARY || lastS != DEFAULT_SECONDARY) {
             prefs.edit {
-                putString("server", DEFAULT_PRIMARY)
-                (prefs.getString("token@$OLD_PRIMARY", null) ?: prefs.getString("token", null))
-                    ?.let { putString("token@$DEFAULT_PRIMARY", it) }
-                remove("token@$OLD_PRIMARY"); remove("rev@$OLD_PRIMARY")
-            }
-        }
-        // The backup server moved under /ScheduleZero; keep its token (same server).
-        if (prefs.getString("server2", null) == OLD_SECONDARY) {
-            prefs.edit {
-                putString("server2", DEFAULT_SECONDARY)
-                prefs.getString("token@$OLD_SECONDARY", null)?.let { putString("token@$DEFAULT_SECONDARY", it) }
-                remove("token@$OLD_SECONDARY"); remove("rev@$OLD_SECONDARY")
+                val curP = prefs.getString("server", null)
+                val curS = prefs.getString("server2", null)
+                if (DEFAULT_PRIMARY.isNotEmpty() && (curP == null || lastP == null || curP == lastP)) {
+                    curP?.let { old -> prefs.getString("token@$old", null)?.let { if (old != DEFAULT_PRIMARY) putString("token@$DEFAULT_PRIMARY", it) } }
+                    putString("server", DEFAULT_PRIMARY)
+                }
+                if (DEFAULT_SECONDARY.isNotEmpty() && (curS == null || lastS == null || curS == lastS)) putString("server2", DEFAULT_SECONDARY)
+                putString("builtinPrimary", DEFAULT_PRIMARY)
+                putString("builtinSecondary", DEFAULT_SECONDARY)
             }
         }
         // v1 kept a single token for the primary server.
@@ -330,9 +330,9 @@ object SyncManager {
         }
     }
 
-    /** Picks a theme: here at once, on the account (server) now or on the next sync. */
-    fun setTheme(id: String) {
-        repo.updateSettings { it.copy(theme = id, themeUpdated = SyncClock.now(), themePending = true) }
+    /** Changes my account's settings (theme, nicknames, pay rate...): here at once, on the server now or on the next sync. */
+    fun updatePrefs(transform: (com.schedulezero.app.data.Prefs) -> com.schedulezero.app.data.Prefs) {
+        repo.updatePrefs(transform)
         scope.launch {
             for (url in servers()) {
                 val t = tokenFor(url) ?: continue
@@ -341,16 +341,92 @@ object SyncManager {
         }
     }
 
+    fun setTheme(spec: String) = updatePrefs { it.copy(theme = spec) }
+
     private fun flushPrefs(url: String, token: String): Boolean {
-        val s = repo.current.settings
-        if (!s.themePending) return true
+        val d = repo.current
+        if (!d.prefsPending) return true
         return try {
-            api(url).setPrefs(token, s.theme, s.themeUpdated)
-            repo.updateSettings { if (it.themeUpdated == s.themeUpdated) it.copy(themePending = false) else it }
+            api(url).setPrefs(token, d.prefs)
+            repo.prefsUploaded(d.prefs.updated)
             true
         } catch (e: Exception) {
             false
         }
+    }
+
+    // ---- accounts -----------------------------------------------------------------------------
+
+    /** Fetches the account list (for the "who's this?" screen) from the first server that answers. */
+    suspend fun loadUsers(): Boolean = withContext(Dispatchers.IO) {
+        for (url in servers()) {
+            try {
+                repo.applyServerAccount(api(url).users(), null)
+                return@withContext true
+            } catch (e: Exception) {
+                Log.d(TAG, "users: $url unreachable: $e")
+            }
+        }
+        false
+    }
+
+    /** The server's reason from an error body ({"error": "..."}). */
+    private fun reason(e: HttpError): String? =
+        runCatching { org.json.JSONObject(e.message?.substringAfter(": ") ?: "").optString("error") }.getOrNull()?.ifEmpty { null }
+
+    /** Creates an account with its password and signs this phone in as it. Returns null or an error to show. */
+    suspend fun createAccount(name: String, color: String, accent: String, password: String): String? = withContext(Dispatchers.IO) {
+        for (url in servers()) {
+            try {
+                val (id, token) = api(url).createUser(name, color, accent, password)
+                clearAllTokens()
+                repo.setMe(Person(id))
+                setToken(url, token)
+                runCatching { repo.applyServerAccount(api(url).users(), null) }
+                _status.update { it.copy(auth = Auth.SignedIn, connection = Connection.Online, activeServer = url, passwordSkipped = false) }
+                wakeUp()
+                return@withContext null
+            } catch (e: HttpError) {
+                return@withContext reason(e) ?: "The server said no. Try again."
+            } catch (e: Exception) {
+                Log.d(TAG, "create account: $url unreachable: $e")
+            }
+        }
+        "Can't reach a server. Accounts are made online, so try again when you're connected."
+    }
+
+    /** Changes my name / colour / accent on the server. Returns null or an error to show. */
+    suspend fun updateProfile(fields: org.json.JSONObject): String? = withContext(Dispatchers.IO) {
+        for (url in servers()) {
+            val t = tokenFor(url) ?: continue
+            try {
+                repo.applyServerAccount(api(url).updateUser(t, fields), null)
+                wakeUp()
+                return@withContext null
+            } catch (e: HttpError) {
+                if (e.code == 401) { setToken(url, null); continue }
+                return@withContext reason(e) ?: "The server said no. Try again."
+            } catch (e: Exception) {
+                Log.d(TAG, "profile: $url unreachable: $e")
+            }
+        }
+        "You're offline. Try again when you're connected."
+    }
+
+    /** Sends a schedule photo to be read. Returns the server's answer, or an {"error": ...} object. */
+    suspend fun readSchedulePhoto(imageBase64: String, name: String, week: java.time.LocalDate): org.json.JSONObject = withContext(Dispatchers.IO) {
+        for (url in servers()) {
+            val t = tokenFor(url) ?: continue
+            try {
+                return@withContext api(url).ocr(t, imageBase64, name, week)
+            } catch (e: HttpError) {
+                if (e.code == 401) { setToken(url, null); continue }
+                return@withContext org.json.JSONObject().put("error", reason(e) ?: "The photo couldn't be read.")
+            } catch (e: Exception) {
+                Log.d(TAG, "ocr: $url unreachable: $e")
+            }
+        }
+        org.json.JSONObject().put("error", "Can't reach a server. Reading photos needs a connection.")
     }
 
     /** Sends "mark as read" taps that happened offline. True when nothing is left to send. */
@@ -414,6 +490,7 @@ object SyncManager {
         while (currentCoroutineContext().isActive) {
             val me = repo.current.me
             if (me == null) {
+                if (hasNetworkPermission()) loadUsers()
                 waitForWake(30_000)
                 continue
             }
@@ -493,11 +570,8 @@ object SyncManager {
     private fun applyState(url: String, state: SyncApi.State) {
         SyncClock.learn(state.serverTime)
         state.people?.let { repo.applyServer(it) }
-        // The account's theme: a newer one from another device wins.
-        val theme = state.theme
-        if (theme != null && state.themeUpdated > repo.current.settings.themeUpdated) {
-            repo.updateSettings { it.copy(theme = theme, themeUpdated = state.themeUpdated, themePending = false) }
-        }
+        // Accounts, and my preferences: a newer change from another device wins.
+        if (state.users != null || state.prefs != null) repo.applyServerAccount(state.users, state.prefs)
         if (state.carpools != null || state.inbox != null) {
             repo.applyServerExtras(state.carpools, state.inbox)
             notifyNewMessages()

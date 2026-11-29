@@ -393,7 +393,7 @@ pub fn click(act: &str, arg: &str) {
         }
         "backup-clear" => sync::set_secondary(""),
         "weekly-time" => crate::features::open_clock(app::ClockTarget::WeeklyPrompt),
-        "backup-default" => sync::set_secondary(sync::DEFAULT_SECONDARY),
+        "backup-default" => sync::use_suggested_backup(),
         other => {
             crate::features::click(other, arg);
         }

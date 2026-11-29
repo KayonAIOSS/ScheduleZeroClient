@@ -63,6 +63,16 @@ import com.schedulezero.app.ui.components.InfoBanner
 import com.schedulezero.app.ui.components.SectionHeader
 import com.schedulezero.app.ui.components.WeekStrip
 import java.time.DayOfWeek
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.schedulezero.app.sync.SyncManager
+import com.schedulezero.app.ui.components.BreakPanel
+import com.schedulezero.app.ui.components.BreakStartDialog
+import com.schedulezero.app.ui.components.PayIcon
+import com.schedulezero.app.ui.components.CameraIcon
+import com.schedulezero.app.ui.components.ClockIcon
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -76,9 +86,13 @@ fun HomeScreen(
     onOpenWeek: (LocalDate) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInbox: () -> Unit,
+    onOpenPay: () -> Unit,
+    onScan: (LocalDate) -> Unit,
     onEditDay: (LocalDate) -> Unit,
     onToggleReminder: (LocalDate, Boolean) -> Unit,
 ) {
+    var askBreak by rememberSaveable { mutableStateOf(false) }
+    if (askBreak) BreakStartDialog(data.settings.use24h, repo) { askBreak = false }
     val active = data.activeWorkDate(now)
     val today = now.toLocalDate()
     val thisWeek = active.weekStart()
@@ -113,6 +127,7 @@ fun HomeScreen(
                         }
                     }
                     IconButton(onClick = { onOpenWeek(thisWeek) }) { Icon(Icons.Filled.DateRange, "Week schedule") }
+                    IconButton(onClick = onOpenPay) { Icon(PayIcon, "Pay") }
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, "Settings") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -129,7 +144,17 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "hero") {
-                TodayHero(data, active, now, onEdit = { onEditDay(active) }, onToggleReminder = onToggleReminder)
+                TodayHero(data, active, now, onEdit = { onEditDay(active) }, onToggleReminder = onToggleReminder, onBreak = { askBreak = true })
+            }
+            data.breakState?.let { b -> item(key = "break") { BreakPanel(b, repo) } }
+
+            if (data.me?.hasPassword == false) {
+                item(key = "no-password") {
+                    InfoBanner(
+                        title = "User with no password",
+                        body = "Please reset your password so you can sign in on your other devices.",
+                    ) { Button(onClick = { SyncManager.refreshAuthState() }) { Text("Set password") } }
+                }
             }
 
             val waiting = data.carpoolsAwaitingMe()
@@ -160,17 +185,19 @@ fun HomeScreen(
                         if (data.hasAnyEntry(lastWeek)) {
                             OutlinedButton(onClick = { repo.copyWeek(lastWeek, thisWeek) }) { Text("Copy last week") }
                         }
+                        Spacer(Modifier.weight(1f))
+                        ScanButton { onScan(thisWeek) }
                     }
                 }
-            } else if (today.dayOfWeek in setOf(DayOfWeek.FRIDAY, DayOfWeek.SATURDAY, DayOfWeek.SUNDAY) &&
-                !data.hasAnyEntry(nextWeek)
-            ) {
+            } else if (nextWeekDue(now) && !data.hasAnyEntry(nextWeek)) {
                 item(key = "next-week") {
                     InfoBanner(
                         title = "Got next week's hours?",
                         body = "Enter them any time — they'll load automatically when the week rolls over at Sunday 11:59 PM.",
                     ) {
                         Button(onClick = { onOpenWeek(nextWeek) }) { Text("Add next week") }
+                        Spacer(Modifier.weight(1f))
+                        ScanButton { onScan(nextWeek) }
                     }
                 }
             }
@@ -203,6 +230,20 @@ fun HomeScreen(
     }
 }
 
+/** Hours for next week come out Saturday afternoon: don't ask before then. */
+private fun nextWeekDue(now: LocalDateTime) =
+    (now.dayOfWeek == DayOfWeek.SATURDAY && now.hour >= 12) || now.dayOfWeek == DayOfWeek.SUNDAY
+
+/** The photo import: smaller than the main buttons, on the right of the "add hours" panels. */
+@Composable
+private fun ScanButton(onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Icon(CameraIcon, null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Scan (beta)", style = MaterialTheme.typography.labelMedium)
+    }
+}
+
 private fun greeting(now: LocalDateTime) = when (now.hour) {
     in 5..11 -> "Good morning"
     in 12..16 -> "Good afternoon"
@@ -222,6 +263,7 @@ private fun TodayHero(
     now: LocalDateTime,
     onEdit: () -> Unit,
     onToggleReminder: (LocalDate, Boolean) -> Unit,
+    onBreak: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val use24 = data.settings.use24h
@@ -281,7 +323,7 @@ private fun TodayHero(
                     )
                 }
 
-                is DayPlan.Work -> WorkHero(data, date, plan, now, use24, onToggleReminder)
+                is DayPlan.Work -> WorkHero(data, date, plan, now, use24, onToggleReminder, onBreak)
             }
             val rides = Dir.entries.mapNotNull { d -> data.rideSummary(date, d)?.let { "${d.title}: $it" } }
             if (rides.isNotEmpty()) {
@@ -337,6 +379,7 @@ private fun WorkHero(
     now: LocalDateTime,
     use24: Boolean,
     onToggleReminder: (LocalDate, Boolean) -> Unit,
+    onBreak: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val leave = data.leaveTime(date)!!
@@ -374,6 +417,14 @@ private fun WorkHero(
             color = cs.primary,
             trackColor = cs.surfaceContainerHighest,
         )
+        if (data.breakState == null) {
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = onBreak, modifier = Modifier.fillMaxWidth()) {
+                Icon(ClockIcon, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Take a break")
+            }
+        }
     }
 
     Spacer(Modifier.height(18.dp))
@@ -481,7 +532,7 @@ private fun WeekSummary(
                         style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface,
                     )
-                    data.settings.hourlyRate?.let { rate ->
+                    data.prefs.hourlyRate?.let { rate ->
                         Text(
                             "≈ ${Fmt.money(rate * minutes / 60.0)} before tax",
                             style = MaterialTheme.typography.bodySmall,

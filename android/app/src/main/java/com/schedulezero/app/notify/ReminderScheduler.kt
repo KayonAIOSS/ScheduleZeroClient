@@ -17,6 +17,8 @@ object ReminderScheduler {
     const val ACTION_REMINDER = "com.schedulezero.app.REMINDER"
     const val ACTION_SNOOZE = "com.schedulezero.app.SNOOZE"
     const val ACTION_WEEKLY = "com.schedulezero.app.WEEKLY"
+    const val ACTION_BREAK = "com.schedulezero.app.BREAK"
+    const val EXTRA_STAGE = "stage"
     const val EXTRA_DATE = "date"
 
     private const val WEEKLY_CODE = 1
@@ -40,6 +42,23 @@ object ReminderScheduler {
             d = d.plusDays(1)
         }
         syncWeekly(context, data, now)
+        syncBreak(context, data)
+    }
+
+    /** Break alerts: 5 minutes left (yellow) and 1 minute left (red). */
+    private fun syncBreak(context: Context, data: AppData) {
+        val b = data.breakState
+        val nowMs = System.currentTimeMillis()
+        for (stage in 1..2) {
+            val intent = Intent(context, ReminderReceiver::class.java).setAction(ACTION_BREAK).putExtra(EXTRA_STAGE, stage)
+            val pi = PendingIntent.getBroadcast(context, 10 + stage, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val at = b?.let { it.end - if (stage == 1) 5 * 60_000L else 60_000L }
+            if (b != null && at != null && at > nowMs && b.stage < stage) {
+                setAlarm(context, LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(at), ZoneId.systemDefault()), pi)
+            } else {
+                alarmManager(context).cancel(pi)
+            }
+        }
     }
 
     fun snooze(context: Context, date: LocalDate, minutes: Long) {

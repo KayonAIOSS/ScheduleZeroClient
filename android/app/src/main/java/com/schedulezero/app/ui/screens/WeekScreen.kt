@@ -259,7 +259,7 @@ private fun WeekStats(data: AppData, week: LocalDate) {
             Stat("$off", "off", Modifier.weight(1f))
             Stat("$unset", "not set", Modifier.weight(1f))
         }
-        data.settings.hourlyRate?.let { rate ->
+        data.prefs.hourlyRate?.let { rate ->
             Text(
                 "Estimated pay ≈ ${Fmt.money(rate * minutes / 60.0)} before tax",
                 style = MaterialTheme.typography.bodySmall,

@@ -23,9 +23,8 @@ const LONG_POLL_SECONDS: i32 = 25;
 const SYNC_KEY: &str = "sz.sync.v1";
 /// The main server is this site itself.
 pub const MAIN: &str = "";
-/// Default backup: debian-server on the tailnet (the Android app's main server), over https so
-/// browsers allow it from the https site.
-pub const DEFAULT_SECONDARY: &str = "https://debian-server.taile1c14.ts.net";
+/// No backup address is built in: the server says which other servers it syncs with (`backups`
+/// in /api/ping) and the first https one becomes the default backup.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Connection {
@@ -90,8 +89,10 @@ pub struct SavedSync {
     pub revs: BTreeMap<String, i64>,
     /// Backup server address, e.g. "https://example.com/ScheduleZero". Empty = none.
     pub secondary: String,
-    /// The backup was set by hand (otherwise it follows `DEFAULT_SECONDARY`).
+    /// The backup was set by hand (otherwise it follows `suggested_backup`).
     pub secondary_chosen: bool,
+    /// The backup this site's server suggests (another server it syncs with).
+    pub suggested_backup: String,
     /// Server clock minus this device's clock, in ms (see `edit_time`).
     pub clock_offset: i64,
     /// Version 1 kept a single token for this site.
@@ -108,7 +109,7 @@ impl SavedSync {
             s.device_id = browser::random_id();
         }
         if !s.secondary_chosen {
-            s.secondary = DEFAULT_SECONDARY.to_string();
+            s.secondary = s.suggested_backup.clone();
         }
         s.save();
         CLOCK_OFFSET.with(|c| c.set(s.clock_offset));
@@ -375,6 +376,20 @@ pub fn skip_password() {
 }
 
 /// Sets the backup server ("" = none). Tokens are kept per server.
+/// Back to the backup the server suggests.
+pub fn use_suggested_backup() {
+    with_mut(|a| {
+        a.saved.secondary = a.saved.suggested_backup.clone();
+        a.saved.secondary_chosen = false;
+        a.saved.save();
+        a.ui.backup_text = a.saved.secondary.clone();
+        if a.repo.data.me.is_some() {
+            a.status.auth = Auth::Unknown;
+        }
+    });
+    restart();
+}
+
 pub fn set_secondary(input: &str) {
     let s = clean_server(input);
     with_mut(|a| {
@@ -833,7 +848,26 @@ async fn push_to(server: &str, token: &str) -> bool {
 pub async fn fetch_server_version() {
     if let Ok(v) = api("GET", "/api/ping", None, None, 10_000).await {
         let ver = v["version"].as_str().map(str::to_string);
-        with_mut(|a| a.ui.server_version = ver);
+        // Browsers on an https page can only reach https servers, so prefer those.
+        let backups: Vec<String> = v["backups"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(clean_server)).collect()).unwrap_or_default();
+        let best = backups.iter().find(|u| u.starts_with("https://")).or(backups.first()).cloned().unwrap_or_default();
+        let moved = with_mut(|a| {
+            a.ui.server_version = ver;
+            if best.is_empty() || a.saved.suggested_backup == best {
+                return false;
+            }
+            a.saved.suggested_backup = best.clone();
+            let moved = !a.saved.secondary_chosen && a.saved.secondary != best;
+            if moved {
+                a.saved.secondary = best.clone();
+                a.ui.backup_text = best.clone();
+            }
+            a.saved.save();
+            moved
+        });
+        if moved {
+            restart();
+        }
         crate::dom::request_render();
     }
 }

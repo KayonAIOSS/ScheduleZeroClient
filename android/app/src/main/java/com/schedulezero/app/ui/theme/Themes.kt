@@ -1,15 +1,25 @@
 package com.schedulezero.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
- * App themes. Generated from one list together with the web app's `src/themes.rs`: keep the two the
- * same (same ids, names and colours). The theme follows the account through the server.
+ * App themes: a base (Midnight, Dark gray, Light gray, White) × an accent colour × a style
+ * (Material You, iOS, Liquid Glass, Windows). Colours are worked out from the base and accent with
+ * the same recipe as the web app's `src/themes.rs`; keep the two the same. The choice is saved as
+ * "base:accent:style" in the account's preferences, so it follows the person.
  */
+class Base(val id: String, val name: String, val dark: Boolean, val tint: Double, val surfaces: List<String>)
+
+class Accent(val id: String, val name: String, val onDark: String, val onLight: String)
+
+class Style(val id: String, val name: String, val blurb: String)
+
 data class AppTheme(
-    val id: String,
-    val name: String,
-    val dark: Boolean,
+    val base: Base,
+    val accent: Accent,
+    val style: Style,
     val primary: Color,
     val onPrimary: Color,
     val primaryC: Color,
@@ -27,24 +37,111 @@ data class AppTheme(
     val outline: Color,
     val outlineV: Color,
     val error: Color,
-)
+) {
+    val dark: Boolean get() = base.dark
+    val spec: String get() = "${base.id}:${accent.id}:${style.id}"
+}
 
 object Themes {
-    val all: List<AppTheme> = listOf(
-        AppTheme("midnight", "Midnight", true, Color(0xFFB388FF), Color(0xFF000000), Color(0xFF2A1748), Color(0xFFEADDFF), Color(0xFFD0BCFF), Color(0xFF231B30), Color(0xFFEADDFF), Color(0xFF000000), Color(0xFFFFFFFF), Color(0xFF09080C), Color(0xFF0E0C13), Color(0xFF15121B), Color(0xFF1C1824), Color(0xFFB9B3C6), Color(0xFF4A4257), Color(0xFF2A2433), Color(0xFFFF6E7F)),
-        AppTheme("daylight", "Daylight", false, Color(0xFF0091BE), Color(0xFFFFFFFF), Color(0xFFCCF2FF), Color(0xFF00313F), Color(0xFF00A6C8), Color(0xFFDDF6FC), Color(0xFF00313F), Color(0xFFF6FBFD), Color(0xFF0E1A1F), Color(0xFFF0F7FA), Color(0xFFFFFFFF), Color(0xFFE9F3F7), Color(0xFFDDEBF0), Color(0xFF4B5E66), Color(0xFF8AA0A8), Color(0xFFCFDDE2), Color(0xFFC62839)),
-        AppTheme("forest", "Forest", true, Color(0xFF7BD88F), Color(0xFF00210B), Color(0xFF173D22), Color(0xFFC8F5D2), Color(0xFFA8D5B2), Color(0xFF1A2A1E), Color(0xFFD3EFD9), Color(0xFF050806), Color(0xFFF1F7F2), Color(0xFF0A0F0B), Color(0xFF0F1610), Color(0xFF151E17), Color(0xFF1B261D), Color(0xFFAFC2B3), Color(0xFF435346), Color(0xFF253028), Color(0xFFFF6E7F)),
-        AppTheme("ocean", "Ocean", true, Color(0xFF5CC8FF), Color(0xFF002233), Color(0xFF0F3247), Color(0xFFCDEBFF), Color(0xFF9FD0EC), Color(0xFF152634), Color(0xFFD3ECFA), Color(0xFF03070B), Color(0xFFEFF6FB), Color(0xFF080D12), Color(0xFF0C141B), Color(0xFF121C25), Color(0xFF18242F), Color(0xFFA9BCCB), Color(0xFF3F5162), Color(0xFF22303C), Color(0xFFFF6E7F)),
-        AppTheme("sunset", "Sunset", true, Color(0xFFFF9E6B), Color(0xFF331100), Color(0xFF4A2214), Color(0xFFFFDCCB), Color(0xFFFFB3C7), Color(0xFF3A1A24), Color(0xFFFFD9E2), Color(0xFF0A0605), Color(0xFFFBF2EE), Color(0xFF100A09), Color(0xFF17100E), Color(0xFF1F1613), Color(0xFF281C18), Color(0xFFC9B3AA), Color(0xFF5A463F), Color(0xFF33261F), Color(0xFFFF6E7F)),
-        AppTheme("amber", "Amber", true, Color(0xFFFFC857), Color(0xFF2B1D00), Color(0xFF433210), Color(0xFFFFE8B3), Color(0xFFE6C98A), Color(0xFF2E2614), Color(0xFFF4E3BF), Color(0xFF080705), Color(0xFFF8F4EC), Color(0xFF0E0C08), Color(0xFF15120C), Color(0xFF1D1912), Color(0xFF252016), Color(0xFFC7BCA5), Color(0xFF57503E), Color(0xFF312B1F), Color(0xFFFF6E7F)),
-        AppTheme("crimson", "Crimson", true, Color(0xFFFF6B6B), Color(0xFF330000), Color(0xFF4A1414), Color(0xFFFFDAD6), Color(0xFFFFB4A9), Color(0xFF3A1716), Color(0xFFFFDAD6), Color(0xFF070404), Color(0xFFFAF1F0), Color(0xFF0E0808), Color(0xFF150D0C), Color(0xFF1D1312), Color(0xFF261918), Color(0xFFC8B0AD), Color(0xFF5B4341), Color(0xFF342422), Color(0xFFFFB4AB)),
-        AppTheme("mono", "Mono", true, Color(0xFFE0E0E0), Color(0xFF000000), Color(0xFF333333), Color(0xFFF2F2F2), Color(0xFFBDBDBD), Color(0xFF262626), Color(0xFFEEEEEE), Color(0xFF000000), Color(0xFFFFFFFF), Color(0xFF0A0A0A), Color(0xFF111111), Color(0xFF191919), Color(0xFF212121), Color(0xFFB3B3B3), Color(0xFF4D4D4D), Color(0xFF2B2B2B), Color(0xFFFF6E7F)),
-        AppTheme("lavender", "Lavender", false, Color(0xFF6E4FC4), Color(0xFFFFFFFF), Color(0xFFE8DEFF), Color(0xFF23005C), Color(0xFF8B73D6), Color(0xFFEFE9FC), Color(0xFF23005C), Color(0xFFFBF8FF), Color(0xFF1C1A23), Color(0xFFF4F0FC), Color(0xFFFFFFFF), Color(0xFFEDE7F8), Color(0xFFE3DCF2), Color(0xFF5B5568), Color(0xFF968FA6), Color(0xFFDCD5E8), Color(0xFFBA1A1A)),
-        AppTheme("rose", "Rose", false, Color(0xFFC2185B), Color(0xFFFFFFFF), Color(0xFFFFD9E4), Color(0xFF3E0017), Color(0xFFD35C88), Color(0xFFFCE4EC), Color(0xFF3E0017), Color(0xFFFFF8F9), Color(0xFF231418), Color(0xFFFFF0F3), Color(0xFFFFFFFF), Color(0xFFFBE7EC), Color(0xFFF5DCE3), Color(0xFF6E5157), Color(0xFFA88A91), Color(0xFFEBD3D9), Color(0xFFB3261E)),
-        AppTheme("mint", "Mint", false, Color(0xFF1B8A4B), Color(0xFFFFFFFF), Color(0xFFC8F2D6), Color(0xFF00210E), Color(0xFF3FA36A), Color(0xFFE3F6EA), Color(0xFF00210E), Color(0xFFF6FBF7), Color(0xFF111C15), Color(0xFFEEF7F1), Color(0xFFFFFFFF), Color(0xFFE6F2EA), Color(0xFFD9EBDF), Color(0xFF4E6355), Color(0xFF8AA393), Color(0xFFD0E2D6), Color(0xFFBA1A1A)),
-        AppTheme("slate", "Slate", false, Color(0xFF3F5F86), Color(0xFFFFFFFF), Color(0xFFD6E3F7), Color(0xFF0B1D33), Color(0xFF5D7799), Color(0xFFE6EDF6), Color(0xFF0B1D33), Color(0xFFF7F9FC), Color(0xFF161C24), Color(0xFFEFF3F8), Color(0xFFFFFFFF), Color(0xFFE7ECF3), Color(0xFFDCE3EC), Color(0xFF56606E), Color(0xFF8D98A6), Color(0xFFD2DAE4), Color(0xFFBA1A1A)),
+    val bases = listOf(
+        Base("midnight", "Midnight", true, 0.05, listOf("#000000", "#FFFFFF", "#08080A", "#0E0E12", "#16161C", "#1E1E26", "#B9B3C6", "#4A4A57", "#26262F", "#FF6E7F")),
+        Base("darkgray", "Dark gray", true, 0.03, listOf("#1C1C1E", "#FFFFFF", "#202022", "#2C2C2E", "#3A3A3C", "#48484A", "#AEAEB2", "#636366", "#3A3A3C", "#FF6E7F")),
+        Base("lightgray", "Light gray", false, 0.02, listOf("#F2F2F7", "#0B0B0F", "#E9E9EE", "#FFFFFF", "#E5E5EA", "#D8D8DE", "#6C6C70", "#AEAEB2", "#D1D1D6", "#C62839")),
+        Base("white", "White", false, 0.0, listOf("#FFFFFF", "#111111", "#F7F7F9", "#FFFFFF", "#F0F0F3", "#E6E6EA", "#5F6368", "#BDBDC2", "#E3E3E8", "#C62839")),
     )
 
-    /** The theme with this id, or Midnight/Daylight from the old dark-mode switch. */
-    fun find(id: String, darkFallback: Boolean): AppTheme = all.firstOrNull { it.id == id } ?: if (darkFallback) all[0] else all[1]
+    val accents = listOf(
+        Accent("purple", "Purple", "#B388FF", "#6E4FC4"),
+        Accent("blue", "Blue", "#82B1FF", "#1565C0"),
+        Accent("cyan", "Cyan", "#4DD0E1", "#00838F"),
+        Accent("green", "Green", "#7BD88F", "#1B8A4B"),
+        Accent("yellow", "Yellow", "#FFD54F", "#9A7A00"),
+        Accent("orange", "Orange", "#FFAB66", "#C2410C"),
+        Accent("red", "Red", "#FF6B6B", "#C62828"),
+        Accent("pink", "Pink", "#FF80AB", "#C2185B"),
+        Accent("mono", "Mono", "#E0E0E0", "#3A3A3C"),
+    )
+
+    val styles = listOf(
+        Style("material", "Material You", "Rounded cards and pill buttons, like Android."),
+        Style("ios", "iOS", "Grouped lists and rounded rectangles, like iPhone settings."),
+        Style("glass", "Liquid Glass", "See-through frosted panels over a soft glow."),
+        Style("fluent", "Windows", "Square-ish corners and crisp lines, like Windows 11."),
+    )
+
+    private fun rgb(hex: String): DoubleArray {
+        val h = hex.removePrefix("#")
+        return DoubleArray(3) { h.substring(it * 2, it * 2 + 2).toInt(16).toDouble() }
+    }
+
+    private fun hex(c: DoubleArray): String =
+        "#" + c.joinToString("") { "%02X".format(it.roundToInt().coerceIn(0, 255)) }
+
+    /** [a] moved [t] of the way towards [b]. */
+    fun mix(a: String, b: String, t: Double): String {
+        val x = rgb(a)
+        val y = rgb(b)
+        return hex(DoubleArray(3) { x[it] + (y[it] - x[it]) * t })
+    }
+
+    /** Relative luminance (0 black .. 1 white). */
+    fun luminance(c: String): Double {
+        val v = rgb(c).map { val s = it / 255.0; if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4) }
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    }
+
+    /** Black or white, whichever reads better on [c]. */
+    fun ink(c: String): String = if (luminance(c) > 0.4) "#000000" else "#FFFFFF"
+
+    fun color(hex: String): Color = Color(("FF" + hex.removePrefix("#")).toLong(16))
+
+    fun build(base: Base, accent: Accent, style: Style): AppTheme {
+        val s = base.surfaces
+        val primary = if (base.dark) accent.onDark else accent.onLight
+        fun tint(c: String) = mix(c, primary, base.tint)
+        val onPrimaryC = if (base.dark) mix(primary, "#FFFFFF", 0.6) else mix(primary, "#000000", 0.55)
+        val c = ::color
+        return AppTheme(
+            base, accent, style,
+            primary = c(primary),
+            onPrimary = c(ink(primary)),
+            primaryC = c(mix(s[0], primary, if (base.dark) 0.28 else 0.18)),
+            onPrimaryC = c(onPrimaryC),
+            secondary = c(mix(primary, s[1], 0.25)),
+            secondaryC = c(mix(s[4], primary, if (base.dark) 0.14 else 0.10)),
+            onSecondaryC = c(onPrimaryC),
+            bg = c(s[0]),
+            onBg = c(s[1]),
+            scLow = c(tint(s[2])),
+            sc = c(tint(s[3])),
+            scHigh = c(tint(s[4])),
+            scHighest = c(tint(s[5])),
+            onSurfaceV = c(s[6]),
+            outline = c(s[7]),
+            outlineV = c(tint(s[8])),
+            error = c(s[9]),
+        )
+    }
+
+    /** Themes before bases and accents existed. */
+    private val OLD = mapOf(
+        "daylight" to ("white" to "cyan"), "forest" to ("midnight" to "green"), "ocean" to ("midnight" to "blue"),
+        "sunset" to ("midnight" to "orange"), "amber" to ("midnight" to "yellow"), "crimson" to ("midnight" to "red"),
+        "mono" to ("midnight" to "mono"), "lavender" to ("white" to "purple"), "rose" to ("white" to "pink"),
+        "mint" to ("white" to "green"), "slate" to ("lightgray" to "blue"),
+    )
+
+    /** "base:accent:style" (any part may be missing or unknown) -> a theme. */
+    fun parse(spec: String, darkFallback: Boolean): AppTheme {
+        val parts = spec.split(':')
+        var b = parts.getOrElse(0) { "" }
+        var a = parts.getOrElse(1) { "" }
+        val st = parts.getOrElse(2) { "" }
+        OLD[b]?.let { b = it.first; a = it.second }
+        val light = b.isEmpty() && !darkFallback
+        val base = bases.firstOrNull { it.id == b } ?: if (light) bases[3] else bases[0]
+        val accent = accents.firstOrNull { it.id == a } ?: if (light) accents[2] else accents[0]
+        val style = styles.firstOrNull { it.id == st } ?: styles[0]
+        return build(base, accent, style)
+    }
 }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -13,8 +15,14 @@ android {
         applicationId = "com.schedulezero.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.4"
+        versionCode = 7
+        versionName = "1.5"
+        // Built-in server addresses: from local.properties (sz.primary / sz.secondary), never in git.
+        val local = Properties().apply {
+            rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+        }
+        buildConfigField("String", "SZ_PRIMARY", "\"${local.getProperty("sz.primary", "")}\"")
+        buildConfigField("String", "SZ_SECONDARY", "\"${local.getProperty("sz.secondary", "")}\"")
     }
 
     buildTypes {
@@ -31,6 +39,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -1,5 +1,7 @@
 package com.schedulezero.app
 
+import com.schedulezero.app.ui.theme.appBackground
+
 import android.Manifest
 import android.graphics.Color
 import android.os.Build
@@ -40,6 +42,8 @@ import com.schedulezero.app.ui.components.LocalCarpool
 import com.schedulezero.app.ui.screens.InboxScreen
 import com.schedulezero.app.ui.screens.PasswordScreen
 import com.schedulezero.app.ui.screens.PersonPickerScreen
+import com.schedulezero.app.ui.screens.CreateAccountScreen
+import com.schedulezero.app.ui.screens.PayScreen
 import com.schedulezero.app.sync.SyncManager
 import androidx.compose.runtime.CompositionLocalProvider
 import com.schedulezero.app.ui.components.rememberNow
@@ -65,7 +69,7 @@ class MainActivity : ComponentActivity() {
         val repo = ScheduleRepository.get(this)
         setContent {
             val data by repo.state.collectAsStateWithLifecycle()
-            val theme = Themes.find(data.settings.theme, data.settings.darkMode)
+            val theme = Themes.parse(data.prefs.theme, data.settings.darkMode)
             val dark = theme.dark
             LaunchedEffect(dark) {
                 val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
@@ -119,10 +123,13 @@ private fun AppRoot(repo: ScheduleRepository) {
     // ---- account gate: pick a dot, then password (unless they chose to stay offline) ----
     val sync by SyncManager.status.collectAsStateWithLifecycle()
     val me = data.me
+    var creating by rememberSaveable { mutableStateOf(false) }
     if (me == null) {
-        PersonPickerScreen(onChosen = { SyncManager.choosePerson(it) })
+        if (creating) CreateAccountScreen(onBack = { creating = false })
+        else PersonPickerScreen(onChosen = { SyncManager.choosePerson(it) }, onCreate = { creating = true })
         return
     }
+    if (creating) LaunchedEffect(Unit) { creating = false }
     val auth = sync.auth
     if (auth is SyncManager.Auth.NeedsPassword && !sync.passwordSkipped) {
         PasswordScreen(
@@ -137,6 +144,7 @@ private fun AppRoot(repo: ScheduleRepository) {
 
     var comparingEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
     var carpoolEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
+    var scanEpoch by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val inboxRequest by openInboxRequest.collectAsStateWithLifecycle()
     LaunchedEffect(inboxRequest) {
@@ -147,7 +155,7 @@ private fun AppRoot(repo: ScheduleRepository) {
         LocalCompare provides { d: LocalDate -> comparingEpoch = d.toEpochDay() },
         LocalCarpool provides { d: LocalDate -> carpoolEpoch = d.toEpochDay() },
     ) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().appBackground()) {
         AnimatedContent(
             targetState = stack.last(),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -162,6 +170,8 @@ private fun AppRoot(repo: ScheduleRepository) {
                         data.carpools.firstOrNull { it.id == m.carpool }?.let { carpoolEpoch = it.day.toEpochDay() }
                     },
                 )
+
+                route == "pay" -> PayScreen(data = data, now = now, onBack = pop)
 
                 route == "settings" -> SettingsScreen(
                     data = data,
@@ -188,6 +198,8 @@ private fun AppRoot(repo: ScheduleRepository) {
                     onOpenWeek = { push("week:${it.weekStart().toEpochDay()}") },
                     onOpenSettings = { push("settings") },
                     onOpenInbox = { push("inbox") },
+                    onOpenPay = { push("pay") },
+                    onScan = { scanEpoch = it.toEpochDay() },
                     onEditDay = editDay,
                     onToggleReminder = toggleReminder,
                 )
@@ -204,6 +216,10 @@ private fun AppRoot(repo: ScheduleRepository) {
             onDismiss = { carpoolEpoch = null },
             onNavigate = { carpoolEpoch = it.toEpochDay() },
         )
+    }
+
+    scanEpoch?.let { epoch ->
+        com.schedulezero.app.ui.components.ScanSheet(LocalDate.ofEpochDay(epoch), data, repo, onDismiss = { scanEpoch = null })
     }
 
     comparingEpoch?.let { epoch ->

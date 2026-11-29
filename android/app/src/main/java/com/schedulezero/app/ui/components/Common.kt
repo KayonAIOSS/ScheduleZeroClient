@@ -233,7 +233,7 @@ fun InfoBanner(
     title: String,
     body: String,
     modifier: Modifier = Modifier,
-    actions: @Composable () -> Unit,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     Card(
@@ -246,7 +246,7 @@ fun InfoBanner(
             Spacer(Modifier.size(4.dp))
             Text(body, style = MaterialTheme.typography.bodyMedium, color = cs.onPrimaryContainer.copy(alpha = 0.85f))
             Spacer(Modifier.size(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
         }
     }
 }

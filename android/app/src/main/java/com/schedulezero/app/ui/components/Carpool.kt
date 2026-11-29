@@ -85,6 +85,27 @@ val InboxIcon: ImageVector by lazy {
     )
 }
 
+val PayIcon: ImageVector by lazy {
+    icon(
+        "pay",
+        "M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z",
+    )
+}
+
+val ClockIcon: ImageVector by lazy {
+    icon(
+        "clock",
+        "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z",
+    )
+}
+
+val CameraIcon: ImageVector by lazy {
+    icon(
+        "camera",
+        "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z",
+    )
+}
+
 /**
  * Carpool button for a day: always there, highlighted when someone starts or ends near you, filled
  * when a carpool is set up.
@@ -165,7 +186,7 @@ fun CarpoolSheet(date: LocalDate, data: AppData, onDismiss: () -> Unit, onNaviga
                     compose = compose?.takeIf { it.dir == dir },
                     onCompose = { kind ->
                         val matches = data.carpoolMatches(date, dir)
-                        compose = Compose(dir, kind, matches.ifEmpty { Person.entries.filter { it != data.me } })
+                        compose = Compose(dir, kind, matches.ifEmpty { data.otherPeople() })
                         error = null
                     },
                     onComposeChange = { compose = it },
@@ -241,7 +262,7 @@ private fun DirectionCard(
                 modifier = Modifier.padding(top = 4.dp),
             )
             Spacer(Modifier.height(8.dp))
-            Person.entries.filter { it != me }.forEach { p ->
+            data.otherPeople().forEach { p ->
                 val theirs = pick(data.planFor(p, date))
                 val close = p in matches
                 val text = when {
@@ -278,10 +299,10 @@ private fun DirectionCard(
                         )
                         Text("Send to:", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Person.entries.filter { it != me }.forEach { p ->
+                            data.otherPeople().forEach { p ->
                                 FilterChip(
                                     selected = p in compose.to,
-                                    onClick = { onComposeChange(compose.copy(to = if (p in compose.to) compose.to - p else (compose.to + p).sortedBy { it.ordinal })) },
+                                    onClick = { onComposeChange(compose.copy(to = if (p in compose.to) compose.to - p else data.otherPeople().filter { it in compose.to || it == p })) },
                                     label = { Text(p.displayName) },
                                     leadingIcon = { PersonDot(p, 10.dp) },
                                 )
@@ -303,9 +324,23 @@ private fun DirectionCard(
                     }
                 }
             } else {
+                // Limits (the server enforces them too): one ask-or-offer per day and direction,
+                // and at most 3 open at once.
+                val already = data.myCarpoolOn(date, dir) != null
+                val open = data.myOpenCarpools(LocalDate.now()).size
+                val full = open >= 3
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { onCompose("request") }, enabled = !busy) { Text("Ask for a ride") }
-                    FilledTonalButton(onClick = { onCompose("offer") }, enabled = !busy) { Text("Offer a ride") }
+                    FilledTonalButton(onClick = { onCompose("request") }, enabled = !busy && !already && !full) { Text("Ask for a ride") }
+                    FilledTonalButton(onClick = { onCompose("offer") }, enabled = !busy && !already && !full) { Text("Offer a ride") }
+                }
+                if (already || full) {
+                    Text(
+                        if (already) "You already asked or offered ${dir.words} this day. Cancel it to send a different one."
+                        else "You have 3 open carpools, the most at once. Cancel one or wait for it to pass.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
             }
         }

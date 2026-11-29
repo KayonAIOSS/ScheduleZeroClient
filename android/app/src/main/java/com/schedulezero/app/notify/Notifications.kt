@@ -24,6 +24,8 @@ object Notifications {
     const val CHANNEL_WEEKLY = "weekly_prompt"
     const val CHANNEL_CARPOOL = "carpool"
     const val EXTRA_OPEN = "open"
+    const val CHANNEL_BREAK = "break"
+    const val BREAK_ID = 3
     private const val WEEKLY_ID = 1
 
     fun createChannels(context: Context) {
@@ -35,6 +37,10 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_CARPOOL, "Carpools", NotificationManager.IMPORTANCE_HIGH)
                 .apply { description = "Ride requests, offers and answers" }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_BREAK, "Breaks", NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = "When your break is almost over" }
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_WEEKLY, "Weekly schedule prompt", NotificationManager.IMPORTANCE_DEFAULT)
@@ -145,6 +151,19 @@ object Notifications {
             .setAutoCancel(true)
             .build()
         post(context, WEEKLY_ID, n)
+    }
+
+    /** stage 1: 5 minutes left, stage 2: 1 minute left. */
+    fun showBreak(context: Context, stage: Int) {
+        if (!hasPermission(context)) return
+        val n = NotificationCompat.Builder(context, CHANNEL_BREAK)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (stage >= 2) "Time to clock in." else "Get ready to clock back in…")
+            .setContentText(if (stage >= 2) "Your break is ending." else "5 minutes of break left.")
+            .setContentIntent(openAppIntent(context))
+            .setAutoCancel(true)
+            .build()
+        post(context, BREAK_ID, n)
     }
 
     fun showTest(context: Context) {

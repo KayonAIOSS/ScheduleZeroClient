@@ -185,6 +185,27 @@ class ScheduleRepository private constructor(private val context: Context) {
         saveMeta()
     }
 
+    // ---- accounts, preferences, breaks -----------------------------------------------------------
+
+    /** Changes my account's settings here at once; [SyncManager] sends them. */
+    fun updatePrefs(transform: (Prefs) -> Prefs) = mutate {
+        val next = transform(it.prefs)
+        if (next == it.prefs) it else it.copy(prefs = next.copy(updated = SyncClock.now()), prefsPending = true)
+    }
+
+    /** The server accepted prefs stamped [updated]; unless they changed again since, nothing is pending. */
+    fun prefsUploaded(updated: Long) = mutate { if (it.prefs.updated == updated) it.copy(prefsPending = false) else it }
+
+    /** Accounts and my preferences from the server. Prefs: the most recent change wins. */
+    fun applyServerAccount(users: List<User>?, prefs: Prefs?) = mutate { d ->
+        var next = d
+        if (users != null) next = next.copy(users = users)
+        if (prefs != null && prefs.updated > d.prefs.updated) next = next.copy(prefs = prefs, prefsPending = false)
+        next
+    }
+
+    fun setBreak(b: BreakState?) = mutate { it.copy(breakState = b) }
+
     fun dismissSuggestion(key: String) = mutate { it.copy(dismissedSuggestions = it.dismissedSuggestions + key) }
 
     // ---- internals --------------------------------------------------------------------------
@@ -206,6 +227,7 @@ class ScheduleRepository private constructor(private val context: Context) {
     private fun mutate(transform: (AppData) -> AppData) = synchronized(lock) { commit(transform(_state.value)) }
 
     private fun commit(data: AppData) {
+        People.set(data.users, data.prefs.nicknames)
         _state.value = data
         save(data)
         ReminderScheduler.syncAll(context, data)
@@ -278,19 +300,32 @@ class ScheduleRepository private constructor(private val context: Context) {
             commuteMinutes = prefs.getInt("commute", d.commuteMinutes),
             weeklyPrompt = prefs.getBoolean("weeklyPrompt", d.weeklyPrompt),
             weeklyPromptMinutes = prefs.getInt("weeklyPromptMinutes", d.weeklyPromptMinutes),
-            hourlyRate = prefs.getString("hourlyRate", null)?.toDoubleOrNull(),
             carpoolNotifications = prefs.getBoolean("carpoolNotifications", d.carpoolNotifications),
             suggestCarpools = prefs.getBoolean("suggestCarpools", d.suggestCarpools),
             carpoolWindow = prefs.getInt("carpoolWindow", d.carpoolWindow),
             carpoolInReminders = prefs.getBoolean("carpoolInReminders", d.carpoolInReminders),
-            theme = prefs.getString("theme", d.theme) ?: d.theme,
-            themeUpdated = prefs.getLong("themeUpdated", d.themeUpdated),
-            themePending = prefs.getBoolean("themePending", d.themePending),
         )
+        val users = runCatching { AccountJson.parseUsers(org.json.JSONArray(prefs.getString(KEY_USERS, "[]") ?: "[]")) }
+            .getOrDefault(emptyList())
+        val saved = prefs.getString(KEY_PREFS, null)
+        // Before 1.5 the theme and pay rate were phone settings: carry them over to the account.
+        val accountPrefs = saved?.let { runCatching { AccountJson.parsePrefs(JSONObject(it)) }.getOrNull() } ?: Prefs(
+            updated = prefs.getLong("themeUpdated", 0),
+            theme = prefs.getString("theme", "") ?: "",
+            hourlyRate = prefs.getString("hourlyRate", null)?.toDoubleOrNull(),
+        )
+        val pendingPrefs = if (saved == null) prefs.getString("hourlyRate", null) != null || prefs.getBoolean("themePending", false)
+        else prefs.getBoolean(KEY_PREFS_PENDING, false)
+        val breakState = prefs.getString(KEY_BREAK, null)?.split(':')?.let { p ->
+            val a = p.getOrNull(0)?.toLongOrNull(); val b = p.getOrNull(1)?.toLongOrNull()
+            if (a != null && b != null) BreakState(a, b, p.getOrNull(2)?.toIntOrNull() ?: 0) else null
+        }
+        People.set(users, accountPrefs.nicknames)
         return AppData(
             plans, overrides, settings, Person.fromId(prefs.getString(KEY_ME, null)), others,
             carpools = carpools, inbox = inbox,
             dismissedSuggestions = prefs.getStringSet(KEY_DISMISSED, emptySet()).orEmpty().toSet(),
+            users = users, prefs = accountPrefs, prefsPending = pendingPrefs, breakState = breakState,
         )
     }
 
@@ -324,14 +359,14 @@ class ScheduleRepository private constructor(private val context: Context) {
             putInt("commute", s.commuteMinutes)
             putBoolean("weeklyPrompt", s.weeklyPrompt)
             putInt("weeklyPromptMinutes", s.weeklyPromptMinutes)
-            putString("hourlyRate", s.hourlyRate?.toString())
             putBoolean("carpoolNotifications", s.carpoolNotifications)
             putBoolean("suggestCarpools", s.suggestCarpools)
             putInt("carpoolWindow", s.carpoolWindow)
             putBoolean("carpoolInReminders", s.carpoolInReminders)
-            putString("theme", s.theme)
-            putLong("themeUpdated", s.themeUpdated)
-            putBoolean("themePending", s.themePending)
+            putString(KEY_USERS, AccountJson.usersToJson(data.users).toString())
+            putString(KEY_PREFS, AccountJson.prefsToJson(data.prefs).toString())
+            putBoolean(KEY_PREFS_PENDING, data.prefsPending)
+            putString(KEY_BREAK, data.breakState?.let { "${it.start}:${it.end}:${it.stage}" })
             putString(KEY_CARPOOLS, CarpoolJson.carpoolsToJson(data.carpools).toString())
             putString(KEY_INBOX, CarpoolJson.inboxToJson(data.inbox).toString())
             putStringSet(KEY_DISMISSED, data.dismissedSuggestions)
@@ -350,6 +385,10 @@ class ScheduleRepository private constructor(private val context: Context) {
         private const val KEY_INBOX = "inbox"
         private const val KEY_DISMISSED = "dismissedSuggestions"
         private const val KEY_PENDING_READ = "pendingRead"
+        private const val KEY_USERS = "users"
+        private const val KEY_PREFS = "accountPrefs"
+        private const val KEY_PREFS_PENDING = "accountPrefsPending"
+        private const val KEY_BREAK = "break"
         private const val KEEP_WEEKS = 12L
 
         @Volatile

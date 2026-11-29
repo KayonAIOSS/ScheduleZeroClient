@@ -59,12 +59,7 @@ val LocalCompare = compositionLocalOf<(LocalDate) -> Unit> { {} }
 
 @Composable
 fun PersonDot(person: Person, size: Dp = 12.dp, modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(person.color)
-    )
+    ColorDot(person.color, person.accent, size, modifier)
 }
 
 /** Dots for the *other* people working that day. Tap to compare. Shows nothing if nobody else works. */
@@ -119,7 +114,7 @@ fun CompareSheet(date: LocalDate, data: AppData, onDismiss: () -> Unit, onNaviga
     val cs = MaterialTheme.colorScheme
     val use24 = data.settings.use24h
     val me = data.me
-    val order = listOfNotNull(me) + Person.entries.filter { it != me }
+    val order = listOfNotNull(me) + Person.all().filter { it != me }
     val myPlan = data.plans[date]
 
     ModalBottomSheet(
@@ -297,16 +292,17 @@ fun PersonChoice(person: Person, selected: Boolean, onClick: () -> Unit) {
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
+        ColorDot(
+            person.color, person.accent, 76.dp,
             Modifier
-                .size(76.dp)
                 .then(if (selected) Modifier.border(3.dp, cs.onBackground, CircleShape) else Modifier)
-                .padding(if (selected) 7.dp else 0.dp)
-                .clip(CircleShape)
-                .background(person.color)
+                .padding(if (selected) 7.dp else 0.dp),
         )
         Spacer(Modifier.height(10.dp))
-        Text(person.displayName, style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
+        Text(person.displayName, style = MaterialTheme.typography.titleMedium, color = cs.onBackground, maxLines = 1)
+        if (!person.hasPassword) {
+            Text("No password", style = MaterialTheme.typography.labelSmall, color = cs.error)
+        }
     }
 }
 

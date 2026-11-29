@@ -9,6 +9,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
 
 // Dark: pitch black + purple highlights + white text.
 private val DarkColors = darkColorScheme(
@@ -74,36 +82,52 @@ private val AppTypography = Typography().let { t ->
     )
 }
 
-private fun AppTheme.colorScheme() = if (dark) {
-    darkColorScheme(
+/** The look chosen in Settings (Material You, iOS, Liquid Glass, Windows). */
+val LocalAppStyle = androidx.compose.runtime.staticCompositionLocalOf { "material" }
+
+/** The real background colour (for Liquid Glass the colour scheme's background is see-through). */
+val LocalAppBg = androidx.compose.runtime.staticCompositionLocalOf { Color.Black }
+
+private fun AppTheme.colorScheme(): androidx.compose.material3.ColorScheme {
+    // Liquid Glass: see-through panels over a glow (drawn by [AppBackground]).
+    val glass = style.id == "glass"
+    fun panel(c: Color) = if (glass) c.copy(alpha = 0.55f) else c
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
         primary = primary, onPrimary = onPrimary, primaryContainer = primaryC, onPrimaryContainer = onPrimaryC,
         secondary = secondary, onSecondary = onPrimary, secondaryContainer = secondaryC, onSecondaryContainer = onSecondaryC,
-        tertiary = secondary, background = bg, onBackground = onBg, surface = bg, onSurface = onBg,
-        surfaceVariant = scHigh, onSurfaceVariant = onSurfaceV, surfaceContainerLowest = bg, surfaceContainerLow = scLow,
-        surfaceContainer = sc, surfaceContainerHigh = scHigh, surfaceContainerHighest = scHighest,
-        outline = outline, outlineVariant = outlineV, error = error,
+        tertiary = secondary, background = if (glass) Color.Transparent else bg, onBackground = onBg,
+        surface = if (glass) Color.Transparent else bg, onSurface = onBg,
+        surfaceVariant = panel(scHigh), onSurfaceVariant = onSurfaceV, surfaceContainerLowest = if (dark) bg else sc,
+        surfaceContainerLow = panel(scLow), surfaceContainer = panel(sc), surfaceContainerHigh = panel(scHigh),
+        surfaceContainerHighest = panel(scHighest), outline = outline, outlineVariant = outlineV, error = error,
     )
-} else {
-    lightColorScheme(
-        primary = primary, onPrimary = onPrimary, primaryContainer = primaryC, onPrimaryContainer = onPrimaryC,
-        secondary = secondary, onSecondary = onPrimary, secondaryContainer = secondaryC, onSecondaryContainer = onSecondaryC,
-        tertiary = secondary, background = bg, onBackground = onBg, surface = bg, onSurface = onBg,
-        surfaceVariant = scHigh, onSurfaceVariant = onSurfaceV, surfaceContainerLowest = sc, surfaceContainerLow = scLow,
-        surfaceContainer = sc, surfaceContainerHigh = scHigh, surfaceContainerHighest = scHighest,
-        outline = outline, outlineVariant = outlineV, error = error,
-    )
+}
+
+private fun shapesFor(style: String): Shapes = when (style) {
+    "ios" -> Shapes(RoundedCornerShape(8.dp), RoundedCornerShape(10.dp), RoundedCornerShape(12.dp), RoundedCornerShape(16.dp), RoundedCornerShape(22.dp))
+    "fluent" -> Shapes(RoundedCornerShape(2.dp), RoundedCornerShape(4.dp), RoundedCornerShape(6.dp), RoundedCornerShape(8.dp), RoundedCornerShape(10.dp))
+    "glass" -> Shapes(RoundedCornerShape(10.dp), RoundedCornerShape(16.dp), RoundedCornerShape(22.dp), RoundedCornerShape(28.dp), RoundedCornerShape(34.dp))
+    else -> Shapes()
 }
 
 @Composable
 fun ScheduleZeroTheme(theme: AppTheme, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = theme.colorScheme(), typography = AppTypography, content = content)
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppStyle provides theme.style.id, LocalAppBg provides theme.bg) {
+        MaterialTheme(colorScheme = theme.colorScheme(), typography = AppTypography, shapes = shapesFor(theme.style.id), content = content)
+    }
 }
 
+/** The screen background: plain, or for Liquid Glass a soft glow of the accent behind the panels. */
 @Composable
-fun ScheduleZeroTheme(dark: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
-        typography = AppTypography,
-        content = content,
-    )
+fun Modifier.appBackground(): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val bg = LocalAppBg.current
+    return if (LocalAppStyle.current == "glass") {
+        this.background(bg).drawBehind {
+            drawRect(Brush.radialGradient(listOf(cs.primary.copy(alpha = 0.35f), Color.Transparent), center = Offset(size.width * 0.15f, size.height * 0.1f), radius = size.maxDimension * 0.6f))
+            drawRect(Brush.radialGradient(listOf(cs.secondary.copy(alpha = 0.25f), Color.Transparent), center = Offset(size.width * 0.9f, size.height * 0.4f), radius = size.maxDimension * 0.5f))
+            drawRect(Brush.radialGradient(listOf(cs.primary.copy(alpha = 0.22f), Color.Transparent), center = Offset(size.width * 0.4f, size.height), radius = size.maxDimension * 0.6f))
+        }
+    } else this.background(bg)
 }

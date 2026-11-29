@@ -527,7 +527,7 @@ pub fn settings(a: &App, now: LocalTime) -> String {
                 esc(&a.ui.backup_text),
                 format!(
                     "{}{}",
-                    if a.saved.secondary == crate::sync::DEFAULT_SECONDARY { String::new() } else { btn("text", "Use default", "backup-default", "") },
+                    if a.saved.secondary == a.saved.suggested_backup || a.saved.suggested_backup.is_empty() { String::new() } else { btn("text", "Use default", "backup-default", "") },
                     if a.saved.secondary.is_empty() { String::new() } else { btn("text", "Remove", "backup-clear", "") }
                 ),
                 btn_disabled("text", "Save", "backup-save", "", !changed),

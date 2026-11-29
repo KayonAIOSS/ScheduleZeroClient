@@ -235,20 +235,22 @@ private fun DayEditorContent(
     }
 
     when (picking) {
-        "start" -> TimePickerDialog(
+        "start" -> ClockDialog(
             title = "Start time",
-            options = WorkTime.options.filter { it < WorkTime.MAX },
-            selected = start,
+            initial = WorkClock.toClock(start),
             use24h = use24,
-            onPick = { setStart(it); picking = null },
+            allowed = { WorkClock.ok(it) && WorkClock.toWork(it) < WorkTime.MAX },
+            rangeHint = "Shifts start between 12 PM and 2 AM.",
+            onConfirm = { setStart(WorkClock.toWork(it)); picking = null },
             onDismiss = { picking = null },
         )
-        "end" -> TimePickerDialog(
+        "end" -> ClockDialog(
             title = "End time",
-            options = WorkTime.options.filter { it > start },
-            selected = end,
+            initial = WorkClock.toClock(end),
             use24h = use24,
-            onPick = { end = it; picking = null },
+            allowed = { WorkClock.ok(it) && WorkClock.toWork(it) > start },
+            rangeHint = "The end has to be after the start, by 2 AM at the latest.",
+            onConfirm = { end = WorkClock.toWork(it); picking = null },
             onDismiss = { picking = null },
         )
     }

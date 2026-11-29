@@ -33,6 +33,13 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
             }
 
+            ReminderScheduler.ACTION_BREAK -> {
+                val b = data.breakState
+                if (b != null && System.currentTimeMillis() < b.end + 60_000) {
+                    Notifications.showBreak(context, intent.getIntExtra(ReminderScheduler.EXTRA_STAGE, 1))
+                }
+            }
+
             ReminderScheduler.ACTION_WEEKLY -> {
                 if (!data.hasAnyEntry(LocalDate.now().plusDays(1).weekStart())) Notifications.showWeeklyPrompt(context)
             }

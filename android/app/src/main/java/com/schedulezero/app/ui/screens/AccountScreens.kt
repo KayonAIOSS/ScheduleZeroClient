@@ -1,5 +1,7 @@
 package com.schedulezero.app.ui.screens
 
+import com.schedulezero.app.ui.theme.appBackground
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,22 +40,32 @@ import com.schedulezero.app.data.Person
 import com.schedulezero.app.sync.SyncManager
 import com.schedulezero.app.sync.SyncManager.PasswordResult
 import com.schedulezero.app.ui.components.PersonChoice
+import com.schedulezero.app.ui.components.AccountFormState
+import com.schedulezero.app.ui.components.AccountFormFields
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import com.schedulezero.app.ui.components.PersonDot
 import kotlinx.coroutines.launch
 
-/** "Who's using this phone?" Only the three accounts exist, so it's a choice, not a text box. */
+/** "Who's using this phone?" Everyone with an account, plus "Create account". */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun PersonPickerScreen(onChosen: (Person) -> Unit) {
+fun PersonPickerScreen(onChosen: (Person) -> Unit, onCreate: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val people = Person.all()
+    var loading by rememberSaveable { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { SyncManager.loadUsers(); loading = false }
     Column(
         Modifier
             .fillMaxSize()
-            .background(cs.background)
+            .appBackground()
             .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        Spacer(Modifier.height(32.dp))
         Text("Who's this?", style = MaterialTheme.typography.headlineMedium, color = cs.onBackground)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -62,10 +74,75 @@ fun PersonPickerScreen(onChosen: (Person) -> Unit) {
             color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(32.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Person.entries.forEach { p -> PersonChoice(p, selected = false) { onChosen(p) } }
+        Spacer(Modifier.height(28.dp))
+        if (people.isEmpty()) {
+            if (loading) CircularProgressIndicator()
+            else Text(
+                "Can't load the accounts. Check the connection, or create the first account.",
+                color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
         }
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            people.forEach { p -> Box(Modifier.width(110.dp), contentAlignment = Alignment.Center) { PersonChoice(p, selected = false) { onChosen(p) } } }
+        }
+        if (people.any { !it.hasPassword }) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "\"No password\" = user with no password, please reset your password after signing in.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        androidx.compose.material3.OutlinedButton(onClick = onCreate) { Text("Create account") }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+/** A new account: name, colour, accent and password. Signs this phone in as it. */
+@Composable
+fun CreateAccountScreen(onBack: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val f = androidx.compose.runtime.remember { AccountFormState() }
+    androidx.activity.compose.BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .appBackground()
+            .safeDrawingPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Create account", style = MaterialTheme.typography.headlineSmall, color = cs.onBackground)
+        Spacer(Modifier.height(16.dp))
+        AccountFormFields(f, withPassword = true)
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = {
+                when {
+                    f.name.isBlank() -> f.error = "Pick a name."
+                    f.password.length < 4 -> f.error = "Use at least 4 characters for the password."
+                    f.password != f.password2 -> f.error = "Passwords don't match."
+                    else -> {
+                        f.busy = true
+                        scope.launch {
+                            f.error = SyncManager.createAccount(f.name.trim(), f.color, f.accent, f.password)
+                            f.busy = false
+                        }
+                    }
+                }
+            },
+            enabled = !f.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (f.busy) CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp) else Text("Create account")
+        }
+        TextButton(onClick = onBack) { Text("Back") }
     }
 }
 
@@ -113,7 +190,7 @@ fun PasswordScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(cs.background)
+            .appBackground()
             .safeDrawingPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
@@ -124,6 +201,14 @@ fun PasswordScreen(
         Spacer(Modifier.height(48.dp))
         PersonDot(person, 64.dp)
         Spacer(Modifier.height(16.dp))
+        if (setup) {
+            Text(
+                "User with no password, please reset your password.",
+                color = cs.error, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().background(cs.error.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(12.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
         Text(
             if (setup) "Hi ${person.displayName}! Create a password" else "Welcome back, ${person.displayName}",
             style = MaterialTheme.typography.headlineSmall,

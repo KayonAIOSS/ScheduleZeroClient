@@ -39,7 +39,6 @@ data class Settings(
     val weeklyPrompt: Boolean = false,
     /** Minutes after midnight on Sunday for the "enter your schedule" prompt. */
     val weeklyPromptMinutes: Int = 10 * 60,
-    val hourlyRate: Double? = null,
     /** Notify about carpool requests, offers and answers. */
     val carpoolNotifications: Boolean = true,
     /** Ask "carpool?" when someone starts or ends work at about the same time as you. */
@@ -48,18 +47,50 @@ data class Settings(
     val carpoolWindow: Int = 0,
     /** Shift reminders mention who you're riding with. */
     val carpoolInReminders: Boolean = true,
-    /** App theme id (see ui/theme/Themes.kt). Empty = Midnight or Daylight from [darkMode]. Follows the account. */
-    val theme: String = "",
-    /** When the theme was last changed (server clock), for "most recent change wins". */
-    val themeUpdated: Long = 0,
-    /** Changed here but not sent to the server yet. */
-    val themePending: Boolean = false,
 ) {
     companion object {
         const val LEAD_MIN = 15
         const val LEAD_MAX = 180
         const val LEAD_STEP = 15
         val CARPOOL_WINDOWS = listOf(0, 15, 30, 60)
+    }
+}
+
+/**
+ * Settings that follow the account (kept on the server, the most recent change wins as a whole):
+ * theme, my nicknames for other people, pay rate, clock style and my name as printed on schedules.
+ */
+data class Prefs(
+    /** When these were last changed (server clock). */
+    val updated: Long = 0,
+    /** "base:accent:style", see ui/theme/Themes.kt. Empty = default. */
+    val theme: String = "",
+    /** account id -> what I call them */
+    val nicknames: Map<String, String> = emptyMap(),
+    val hourlyRate: Double? = null,
+    /** "android" (round dial) or "ios" (scroll wheels). */
+    val clockStyle: String = "android",
+    /** My name as printed on the paper schedule, for the photo import. */
+    val scheduleName: String = "",
+)
+
+/**
+ * A break: 30 minutes from [start]. [stage] only goes up (0 green, 1 yellow, 2 red), so extending
+ * the break never turns it back to an earlier colour.
+ */
+data class BreakState(val start: Long, val end: Long, val stage: Int = 0) {
+    fun stageAt(now: Long): Int {
+        val left = end - now
+        val byTime = when {
+            left <= 60_000 -> 2
+            left <= 5 * 60_000 -> 1
+            else -> 0
+        }
+        return maxOf(stage, byTime)
+    }
+
+    companion object {
+        const val LENGTH_MS = 30 * 60_000L
     }
 }
 
@@ -124,12 +155,49 @@ data class AppData(
     val inbox: List<InboxMessage> = emptyList(),
     /** "Carpool?" suggestions this phone said "Not now" to ("<epochDay>:<to|from>"). */
     val dismissedSuggestions: Set<String> = emptySet(),
+    /** Everyone's accounts, as last received from the server. */
+    val users: List<User> = emptyList(),
+    /** My account's settings. */
+    val prefs: Prefs = Prefs(),
+    /** [prefs] changed here and not sent to the server yet. */
+    val prefsPending: Boolean = false,
+    /** A break running now (this device only). */
+    val breakState: BreakState? = null,
 ) {
+    /** Everyone except me, oldest account first. */
+    fun otherPeople(): List<Person> = Person.all().filter { it != me }
+
+    /** Carpools I started that are still open (not cancelled, today or later). At most 3 allowed. */
+    fun myOpenCarpools(today: LocalDate): List<Carpool> =
+        carpools.filter { it.from == me && it.cancelled == 0L && !it.day.isBefore(today) }
+
+    /** I already asked or offered for this day and direction (only one each). */
+    fun myCarpoolOn(date: LocalDate, dir: Dir): Carpool? =
+        carpools.firstOrNull { it.from == me && it.cancelled == 0L && it.day == date && it.dir == dir }
+
+    /** Minutes of my shifts between [from] and [to] (parts of shifts count). */
+    fun minutesWorked(from: LocalDateTime, to: LocalDateTime): Long {
+        if (!to.isAfter(from)) return 0
+        var total = 0L
+        var d = from.toLocalDate().minusDays(1)
+        while (!d.isAfter(to.toLocalDate())) {
+            val s = shiftStart(d)
+            val e = shiftEnd(d)
+            if (s != null && e != null) {
+                val a = if (s.isAfter(from)) s else from
+                val b = if (e.isBefore(to)) e else to
+                if (b.isAfter(a)) total += java.time.Duration.between(a, b).toMinutes()
+            }
+            d = d.plusDays(1)
+        }
+        return total
+    }
+
     /** Other people whose start (to work) or end (home) is within the carpool window of mine. */
     fun carpoolMatches(date: LocalDate, dir: Dir): List<Person> {
         val mine = workPlan(date) ?: return emptyList()
         val myTime = if (dir == Dir.TO) mine.start else mine.end
-        return Person.entries.filter { p ->
+        return otherPeople().filter { p ->
             if (p == me) return@filter false
             val theirs = others[p]?.get(date) as? DayPlan.Work ?: return@filter false
             kotlin.math.abs((if (dir == Dir.TO) theirs.start else theirs.end) - myTime) <= settings.carpoolWindow
@@ -166,7 +234,7 @@ data class AppData(
 
     /** Other people working on [date], in fixed order. */
     fun othersWorking(date: LocalDate): List<Person> =
-        Person.entries.filter { it != me && others[it]?.get(date) is DayPlan.Work }
+        otherPeople().filter { others[it]?.get(date) is DayPlan.Work }
 
     fun planFor(person: Person, date: LocalDate): DayPlan? =
         if (person == me) plans[date] else others[person]?.get(date)
