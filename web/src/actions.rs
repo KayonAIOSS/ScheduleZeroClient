@@ -18,6 +18,8 @@ fn parse_route(arg: &str) -> Route {
         Route::Settings
     } else if arg == "inbox" {
         Route::Inbox
+    } else if arg == "pay" {
+        Route::Pay
     } else if let Some(w) = arg.strip_prefix("week:").and_then(day) {
         Route::Week(w.week_start())
     } else {
