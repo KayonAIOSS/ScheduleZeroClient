@@ -114,9 +114,9 @@ fn wheel_look(wheel: &Element) {
             let c = d.clamp(-4.5, 4.5);
             let style = format!(
                 "transform:perspective(420px) rotateX({:.1}deg) scale({:.3});opacity:{:.2}",
-                -c * 19.0,
+                -c * 14.0,
                 1.0 - c.abs() * 0.035,
-                (1.0 - d.abs() * 0.24).max(0.12)
+                (1.0 - d.abs() * 0.17).max(0.12)
             );
             if it.get_attribute("style").as_deref() != Some(style.as_str()) {
                 let _ = it.set_attribute("style", &style);

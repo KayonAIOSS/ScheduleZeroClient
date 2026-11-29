@@ -422,12 +422,12 @@ private fun Wheel(labels: List<String>, selected: Int, loop: Boolean, enabled: (
                             val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
                             val d = ((it.offset + it.size / 2f) - mid) / itemPx
                             val c = d.coerceIn(-4.5f, 4.5f)
-                            rotationX = -c * 19f
+                            rotationX = -c * 14f
                             cameraDistance = 6f * density
                             val sc = 1f - kotlin.math.abs(c) * 0.035f
                             scaleX = sc
                             scaleY = sc
-                            alpha = (1f - kotlin.math.abs(d) * 0.24f).coerceAtLeast(0.12f) * (if (enabled(i)) 1f else 0.4f)
+                            alpha = (1f - kotlin.math.abs(d) * 0.17f).coerceAtLeast(0.12f) * (if (enabled(i)) 1f else 0.4f)
                         }
                     },
                 contentAlignment = Alignment.Center,

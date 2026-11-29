@@ -444,7 +444,7 @@ input[type="range"].slider.hue::-webkit-slider-runnable-track {
 .wheels { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 220px; }
 .wheel-band { position: absolute; left: 0; right: 0; top: 50%; height: 36px; margin-top: -18px; border-radius: 9px; background: var(--sc-highest); pointer-events: none; }
 .wheel { position: relative; height: 220px; width: 70px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
-  -webkit-mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); }
+  -webkit-mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent); }
 .wheel::-webkit-scrollbar { display: none; }
 .wheel-pad { height: 92px; }
 .wheel-item { display: block; width: 100%; height: 36px; scroll-snap-align: center; font-size: 22px; font-weight: 400; color: var(--on-surface); font-variant-numeric: tabular-nums; will-change: transform; }
