@@ -184,7 +184,13 @@ def run_flow(page, n, now):
     shot(page, f"{n}-04-break-timer")
     page.click("[data-act=break-end]")
 
-    # Carpool: Ann starts at the same time today.
+    # Carpool: Ann starts at the same time today. Only one request per day and direction is
+    # allowed, so cancel what an earlier run left open.
+    cat = login("Cat")
+    for c in api("GET", "/api/state?since=-1&wait=0", token=cat)["carpools"]:
+        if c.get("from") == IDS["Cat"] and not c.get("cancelled"):
+            api("POST", "/ScheduleZero/api/carpool", {"action": "cancel", "id": c["id"]}, cat)
+    page.wait_for_timeout(1500)
     page.click(".hero [data-act=carpool]")
     page.wait_for_selector(".cp-dir.match", timeout=5000)
     page.click("[data-act=cp-compose][data-arg='to:request']")
