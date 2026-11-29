@@ -313,9 +313,15 @@ def run_flow(page, n, now):
     side(page, "home")
     shot(page, f"{n}-11-home-glass")
 
-    # Photo import (beta): soft check, Tesseract quality varies.
+    # Photo import (beta): soft check, Tesseract quality varies. The scan button sits on the
+    # "next week" banner, so clear next week again (the clock test above put a day in it).
     if n == "iphone":
         try:
+            mon = date.fromisoformat(now.date().isoformat()) - timedelta(days=now.weekday()) + timedelta(days=7)
+            import time as _t
+            stamp = int(_t.time() * 1000) + 10
+            api("POST", "/api/schedule", {"days": {(mon + timedelta(days=k)).isoformat(): {"type": "none", "updated": stamp} for k in range(7)}}, login("Cat"))
+            page.wait_for_selector("[data-act=ocr-open]", timeout=40000)
             monday = date.fromisoformat(now.date().isoformat()) - timedelta(days=now.weekday())
             png = os.path.join(OUT, "schedule.png")
             schedule_png(png, monday)
