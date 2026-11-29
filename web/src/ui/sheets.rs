@@ -191,7 +191,7 @@ fn relation(mine: Option<DayPlan>, other: Option<DayPlan>) -> Option<String> {
 
 fn order(me: Option<Person>) -> Vec<Person> {
     let mut v: Vec<Person> = me.into_iter().collect();
-    v.extend(Person::ALL.into_iter().filter(|p| Some(*p) != me));
+    v.extend(Person::all().into_iter().filter(|p| Some(*p) != me));
     v
 }
 
@@ -243,7 +243,7 @@ pub fn week_table(selected: Day, week: Day, data: &AppData) -> String {
     let people = order(data.me);
     let mut out = String::from(r#"<div class="card inner wtable"><div class="wrow head"><span class="wday"></span>"#);
     for p in &people {
-        let _ = write!(out, r#"<span class="wcell">{}<span class="t-label dim">{}</span></span>"#, dot(*p, 10), if Some(*p) == data.me { "You" } else { p.name() });
+        let _ = write!(out, r#"<span class="wcell">{}<span class="t-label dim">{}</span></span>"#, dot(*p, 10), if Some(*p) == data.me { "You".to_string() } else { p.name() });
     }
     out.push_str("</div>");
     for d in AppData::week_days(week) {
@@ -292,7 +292,7 @@ fn confirm(c: Confirm, a: &App) -> String {
             "Switch person?",
             &format!(
                 "This device will forget {}. Your schedule stays on the server{}",
-                a.repo.data.me.map(|p| p.name()).unwrap_or("you"),
+                a.repo.data.me.map(|p| p.name()).unwrap_or_else(|| "you".into()),
                 if a.status.pending { ", but edits that haven't synced yet will be lost." } else { "." }
             ),
             Some("Switch"),
@@ -315,7 +315,7 @@ fn confirm(c: Confirm, a: &App) -> String {
 // ---- carpool ------------------------------------------------------------------------------------
 
 fn names(people: &[Person]) -> String {
-    let n: Vec<&str> = people.iter().map(|p| p.name()).collect();
+    let n: Vec<String> = people.iter().map(|p| p.name()).collect();
     match n.len() {
         0 => String::new(),
         1 => n[0].to_string(),
@@ -330,8 +330,8 @@ fn carpool_card(c: &Carpool, me: Person, busy: bool) -> String {
     let headline = match (mine, c.is_request()) {
         (true, true) => format!("You asked {} for a ride", names(&to)),
         (true, false) => format!("You offered {} a ride", names(&to)),
-        (false, true) => format!("{} asked for a ride", sender.map(|p| p.name()).unwrap_or("Someone")),
-        (false, false) => format!("{} offered you a ride", sender.map(|p| p.name()).unwrap_or("Someone")),
+        (false, true) => format!("{} asked for a ride", sender.map(|p| p.name()).unwrap_or_else(|| "Someone".into())),
+        (false, false) => format!("{} offered you a ride", sender.map(|p| p.name()).unwrap_or_else(|| "Someone".into())),
     };
     let mut chips = String::new();
     for p in &to {
@@ -391,7 +391,7 @@ fn carpool_dir(sheet: &CarpoolSheet, data: &AppData, dir: Dir) -> String {
             None => "You're not working this day".to_string(),
         }
     );
-    for p in Person::ALL.into_iter().filter(|p| *p != me) {
+    for p in Person::all().into_iter().filter(|p| *p != me) {
         let theirs = pick(data.plan_for(p, d));
         let (text, close) = match (theirs, my_time) {
             (Some(t), Some(m)) => {
@@ -423,7 +423,7 @@ fn carpool_dir(sheet: &CarpoolSheet, data: &AppData, dir: Dir) -> String {
                 r#"<div class="card inner compose mt10"><div class="t-title">{}</div><div class="t-small dim mt4">Send to:</div><div class="chips wrap mt6">"#,
                 esc(&title)
             );
-            for p in Person::ALL.into_iter().filter(|p| *p != me) {
+            for p in Person::all().into_iter().filter(|p| *p != me) {
                 let on = c.to.contains(&p);
                 let _ = write!(
                     out,

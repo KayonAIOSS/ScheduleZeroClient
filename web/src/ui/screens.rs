@@ -94,7 +94,7 @@ pub fn home(a: &App, now: LocalTime) -> String {
     }
     let title = format!(
         r#"<div class="row center gap10">{}<span class="t-title-l">{}</span></div><div class="row center t-small dim">{} ·&nbsp;{}</div>"#,
-        dot(data.me.unwrap_or(crate::model::Person::Kawaii), 14),
+        data.me.map(|p| dot(p, 14)).unwrap_or_default(),
         greeting(now),
         fmt::full_date(today),
         sync_status(&a.status)
@@ -613,7 +613,6 @@ pub fn settings(a: &App, now: LocalTime) -> String {
     if s.weekly_prompt {
         weekly.push_str(r#"<div class="divider"></div>"#);
         let m = s.weekly_prompt_minutes;
-        let m = s.weekly_prompt_minutes;
         weekly.push_str(&format!(
             r#"<div class="list-row"><div class="grow t-title">Sunday at</div><button class="btn tonal" data-act="weekly-time">{}<span>{}</span></button></div>"#,
             icon("clock"),
@@ -701,7 +700,7 @@ fn carpool_suggestions(data: &AppData, from: Day, now: LocalTime) -> String {
             if people.is_empty() || when <= now || data.has_active_carpool(d, dir) || data.dismissed_suggestions.contains(&key) {
                 continue;
             }
-            let names: Vec<&str> = people.iter().map(|p| p.name()).collect();
+            let names: Vec<String> = people.iter().map(|p| p.name()).collect();
             let verb = if dir == Dir::To { "start" } else { "finish" };
             let day_word = if d == now.day() { "today".to_string() } else { fmt::day_name(d).to_string() };
             let body = format!(

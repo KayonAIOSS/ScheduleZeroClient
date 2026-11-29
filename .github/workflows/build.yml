@@ -31,12 +31,12 @@ jobs:
           workspaces: web
       - name: Unit tests
         working-directory: web
-        run: cargo test 2>&1 | tee ../cargo-test.log
+        run: set -o pipefail; cargo test 2>&1 | tee ../cargo-test.log
       - name: Build web app
         working-directory: web
         run: |
           curl -fsSL https://github.com/trunk-rs/trunk/releases/latest/download/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin
-          trunk build --release --public-url /ScheduleZero/ 2>&1 | tee ../trunk.log
+          set -o pipefail; trunk build --release --public-url /ScheduleZero/ 2>&1 | tee ../trunk.log; test -f dist/index.html
       - name: End-to-end (iPhone WebKit + desktop Chromium) against the real server
         run: |
           sudo apt-get install -y -qq tesseract-ocr > /dev/null
