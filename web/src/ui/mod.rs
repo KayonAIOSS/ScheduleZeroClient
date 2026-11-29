@@ -299,10 +299,17 @@ fn render(a: &App, now: LocalTime) -> String {
     if let Some(phrase) = &a.ui.show_phrase {
         overlays.push_str(&screens::phrase_popup(phrase));
     }
+    // Version info at the bottom of every page, with room below it: phones sometimes won't
+    // scroll the last bit of a page out from under the tab bar or Safari's toolbar.
+    let footer = format!(
+        r#"<footer class="app-version t-small dim center-text">ScheduleZero web {}{}</footer>"#,
+        env!("CARGO_PKG_VERSION"),
+        a.ui.server_version.as_ref().map(|v| format!(" · server {}", esc(v))).unwrap_or_default()
+    );
     if desktop {
-        format!(r#"<div class="layout-d" data-key="d">{}<main class="d-main">{screen}</main></div>{overlays}"#, sidebar(a, now))
+        format!(r#"<div class="layout-d" data-key="d">{}<main class="d-main">{screen}{footer}</main></div>{overlays}"#, sidebar(a, now))
     } else {
-        format!(r#"<div class="layout-m" data-key="m">{screen}</div>{}{overlays}"#, tab_bar(a, now))
+        format!(r#"<div class="layout-m" data-key="m">{screen}{footer}</div>{}{overlays}"#, tab_bar(a, now))
     }
 }
 

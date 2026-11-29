@@ -538,3 +538,8 @@ html[data-style="fluent"] .section { text-transform: none; letter-spacing: 0; fo
 .list-row.done { opacity: .55; }
 .list-row.done .t-title { text-decoration: line-through; }
 select { font: inherit; color: inherit; background: transparent; border: none; width: 100%; padding: 10px 0; }
+
+/* Version info at the bottom of every page, with extra room so it's never stuck under the tab
+   bar or the browser's toolbar. */
+.app-version { padding: 28px 16px calc(env(safe-area-inset-bottom) + 120px); }
+.layout-d .app-version { padding-bottom: 48px; }

@@ -561,17 +561,12 @@ pub fn settings(a: &App, now: LocalTime) -> String {
     groups.push(group("Data", &action_row("Clear all my schedules", "Removes every day you've entered, on all your devices.", "Clear", "clear-all")));
     groups.push(reset_group(a));
 
-    let footer = format!(
-        r#"<div class="t-small dim center-text mt8">ScheduleZero web {}{}</div>"#,
-        env!("CARGO_PKG_VERSION"),
-        a.ui.server_version.as_ref().map(|v| format!(" · server {}", esc(v))).unwrap_or_default()
-    );
     let all: String = groups.concat();
     if a.ui.desktop {
-        return format!(r#"<div class="d-head"><div class="t-headline">Settings</div></div><div class="settings-grid">{all}</div>{footer}"#);
+        return format!(r#"<div class="d-head"><div class="t-headline">Settings</div></div><div class="settings-grid">{all}</div>"#);
     }
     format!(
-        r#"{}<div class="content">{all}{footer}</div>"#,
+        r#"{}<div class="content">{all}</div>"#,
         top_bar(r#"<span class="t-title-l">Settings</span>"#, false, "")
     )
 }
