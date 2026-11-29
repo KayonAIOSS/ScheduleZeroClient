@@ -47,7 +47,7 @@ pub fn render() {
 
 fn after_render() {
     crate::features::break_tick();
-    let (theme_id, dark_setting, overlay) = with(|a| (a.repo.data.prefs.theme.clone(), a.repo.data.settings.dark_mode, a.ui.clock.is_some() || a.ui.ocr.is_some() || (a.ui.account.is_some() && a.repo.data.me.is_some()) || a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some()));
+    let (theme_id, dark_setting, overlay) = with(|a| (a.repo.data.prefs.theme.clone(), a.repo.data.settings.dark_mode, a.ui.clock.is_some() || a.ui.show_phrase.is_some() || a.ui.ocr.is_some() || (a.ui.account.is_some() && a.repo.data.me.is_some()) || a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some()));
     let t = crate::themes::parse(&theme_id, dark_setting);
     let changed = LAST_THEME.with(|l| *l.borrow() != t.spec());
     if let Some(html) = document().document_element() {
@@ -211,7 +211,8 @@ pub fn install_listeners() {
         if let Some(el) = closest_with(e.target(), "data-change") {
             let name = el.get_attribute("data-change").unwrap_or_default();
             let input = el.dyn_ref::<HtmlInputElement>();
-            let value = input.map(|i| i.value()).unwrap_or_default();
+            // Inputs and selects both have `value`.
+            let value = js_sys::Reflect::get(&el, &"value".into()).ok().and_then(|v| v.as_string()).unwrap_or_default();
             let checked = input.map(|i| i.checked()).unwrap_or(false);
             crate::actions::change(&name, &value, checked);
             request_render();

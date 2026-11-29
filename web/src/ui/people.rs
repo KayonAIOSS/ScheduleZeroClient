@@ -74,17 +74,29 @@ fn form_body(f: &AccountForm) -> String {
         )
     };
     let err = f.error.as_ref().map(|e| format!(r#"<div class="t-body error mt10 center-text">{}</div>"#, esc(e))).unwrap_or_default();
+    // Setting up an empty server: this first account is its main one, and it picks the phrase
+    // that confirms "reset all data" (shown in plain text; it's a confirmation, not a secret).
+    let passwords = if f.setup {
+        format!(
+            r#"<div class="t-body dim mt12 center-text">Nobody is on this server yet. This first account is its main account.</div>{passwords}
+<label class="field mt16"><span class="field-label">Reset password</span><span class="field-box"><input type="text" id="acct-reset" autocomplete="off" autocapitalize="off" spellcheck="false" data-input="acct-reset" value="{}"></span></label>
+<div class="t-small dim mt6">Typed to confirm "Reset all data" in Settings (case-sensitive). Not a secret: your account can show it any time.</div>"#,
+            esc(&f.reset_phrase)
+        )
+    } else {
+        passwords
+    };
     format!(
         r#"<div class="center-col">{}<div class="t-headline-s mt12">{}</div></div>
 <label class="field mt16"><span class="field-label">Name</span><span class="field-box"><input type="text" id="acct-name" maxlength="24" autocomplete="nickname" data-input="acct-name" value="{}" placeholder="What people call you"></span></label>
 {tabs}<div class="mt12">{}</div>{passwords}{err}
 <div class="row center gap8 mt20"><span class="grow"></span>{}{}</div>"#,
         dot_colors(&f.color(), &f.accent(), 96, &f.name),
-        if f.editing { "Your profile" } else { "Create account" },
+        if f.editing { "Your profile" } else if f.setup { "Set up this server" } else { "Create account" },
         esc(&f.name),
         if f.tab == 0 { color_tab(f) } else { accent_tab(f) },
-        btn("text", "Cancel", "acct-cancel", ""),
-        btn_disabled("filled", if f.busy { "Saving…" } else if f.editing { "Save" } else { "Create" }, "acct-save", "", f.busy)
+        if f.setup { String::new() } else { btn("text", "Cancel", "acct-cancel", "") },
+        btn_disabled("filled", if f.busy { "Saving…" } else if f.editing { "Save" } else if f.setup { "Set up" } else { "Create" }, "acct-save", "", f.busy)
     )
 }
 

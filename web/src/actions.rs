@@ -20,8 +20,6 @@ fn parse_route(arg: &str) -> Route {
         Route::Inbox
     } else if arg == "pay" {
         Route::Pay
-    } else if let Some(w) = arg.strip_prefix("week:").and_then(day) {
-        Route::Week(w.week_start())
     } else {
         Route::Home
     }
@@ -69,6 +67,9 @@ pub fn history_back() {
         if a.ui.clock.is_some() {
             a.ui.clock = None;
             true
+        } else if a.ui.show_phrase.is_some() {
+            a.ui.show_phrase = None;
+            true
         } else if a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some()
             || a.ui.ocr.is_some() || (a.ui.account.is_some() && a.repo.data.me.is_some())
         {
@@ -99,6 +100,10 @@ fn close_overlay() {
     with_mut(|a| {
         if a.ui.clock.is_some() {
             a.ui.clock = None;
+            return;
+        }
+        if a.ui.show_phrase.is_some() {
+            a.ui.show_phrase = None;
             return;
         }
         if a.ui.account.is_some() && a.repo.data.me.is_some() {
@@ -142,18 +147,19 @@ fn editor(f: impl FnOnce(&mut app::Editor)) {
 pub fn click(act: &str, arg: &str) {
     match act {
         // ---- navigation ----
+        // "week:<day>" used to open the week screen; the day cards on Today replaced it, so it
+        // now opens the first day of that week that has nothing entered (Save & next goes on).
+        "nav" if arg.starts_with("week:") => {
+            if let Some(w) = arg.strip_prefix("week:").and_then(day) {
+                let w = w.week_start();
+                let first = with(|a| crate::model::AppData::week_days(w).into_iter().find(|d| a.repo.data.plan(*d).is_none()));
+                app::open_editor(first.unwrap_or(w));
+            }
+        }
         "nav" => push_route(parse_route(arg)),
         "side" => side_route(parse_route(arg)),
         "back" => go_back(),
-        "week-go" => {
-            if let Some(w) = day(arg) {
-                with_mut(|a| {
-                    if let Some(Route::Week(cur)) = a.ui.stack.last_mut() {
-                        *cur = w.week_start();
-                    }
-                });
-            }
-        }
+
         "menu" => with_mut(|a| a.ui.menu_open = !a.ui.menu_open),
         "close-overlay" => close_overlay(),
 

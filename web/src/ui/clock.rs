@@ -14,6 +14,8 @@ fn title(t: ClockTarget) -> &'static str {
         ClockTarget::EditorEnd | ClockTarget::OcrEnd(_) => "End time",
         ClockTarget::WeeklyPrompt => "Sunday reminder at",
         ClockTarget::BreakStart => "Break started at",
+        ClockTarget::ClockIn(_) => "Clocked in at (early or late)",
+        ClockTarget::ClockOut(_) => "Clocked out at (early or late)",
     }
 }
 
@@ -146,12 +148,18 @@ pub fn panel(c: &ClockPicker, a: &App) -> String {
         )
     };
     let face = if ios { wheels(c, use24) } else { dial(c, use24) };
-    let hint = if c.work_range { r#"<div class="t-small dim center-text mt8">Shifts run between 12:00 PM and 2:00 AM.</div>"# } else { "" };
-    let ok_label = if c.target == ClockTarget::BreakStart { "Start break" } else { "OK" };
-    let note = if c.target == ClockTarget::BreakStart {
-        r#"<div class="t-body dim center-text mt4">A 30-minute timer starts from this time. Move it if your break started earlier.</div>"#
-    } else {
-        ""
+    let hint = if c.work_range { r#"<div class="t-small dim center-text mt8">Shifts run between 5:00 AM and 2:00 AM.</div>"# } else { "" };
+    let ok_label = match c.target {
+        ClockTarget::BreakStart => "Start break",
+        ClockTarget::ClockIn(_) => "Clock in",
+        ClockTarget::ClockOut(_) => "Clock out",
+        _ => "OK",
+    };
+    let note = match c.target {
+        ClockTarget::BreakStart => r#"<div class="t-body dim center-text mt4">A 30-minute timer starts from this time. Move it if your break started earlier.</div>"#,
+        ClockTarget::ClockIn(_) => r#"<div class="t-body dim center-text mt4">Starts at the time now. Today's start time changes to this.</div>"#,
+        ClockTarget::ClockOut(_) => r#"<div class="t-body dim center-text mt4">Starts at the time now. Today's end time changes to this.</div>"#,
+        _ => "",
     };
     format!(
         r#"<div class="overlay as-dialog" data-key="ov-clock"><div class="scrim" data-act="close-overlay"></div><div class="sheet clock-sheet" role="dialog" aria-modal="true">

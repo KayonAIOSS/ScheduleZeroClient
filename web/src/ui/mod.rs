@@ -282,7 +282,6 @@ fn render(a: &App, now: LocalTime) -> String {
     }
     let screen = match a.ui.route() {
         Route::Home => screens::home(a, now),
-        Route::Week(w) => screens::week(a, now, w),
         Route::Settings => screens::settings(a, now),
         Route::Inbox => screens::inbox(a),
         Route::Pay => pay::screen(a, now),
@@ -297,6 +296,9 @@ fn render(a: &App, now: LocalTime) -> String {
     if let Some(c) = &a.ui.clock {
         overlays.push_str(&clock::panel(c, a));
     }
+    if let Some(phrase) = &a.ui.show_phrase {
+        overlays.push_str(&screens::phrase_popup(phrase));
+    }
     if desktop {
         format!(r#"<div class="layout-d" data-key="d">{}<main class="d-main">{screen}</main></div>{overlays}"#, sidebar(a, now))
     } else {
@@ -307,7 +309,6 @@ fn render(a: &App, now: LocalTime) -> String {
 fn sidebar(a: &App, now: LocalTime) -> String {
     let me = a.repo.data.me;
     let route = a.ui.route();
-    let this_week = a.repo.data.active_work_date(now).week_start();
     let item = |active: bool, ic: &str, label: &str, arg: &str| {
         format!(r#"<button class="nav-item{}" data-act="side" data-arg="{arg}">{}<span>{label}</span></button>"#, if active { " active" } else { "" }, icon(ic))
     };
@@ -315,13 +316,12 @@ fn sidebar(a: &App, now: LocalTime) -> String {
     format!(
         r#"<aside class="side"><div class="brand">Schedule<b>Zero</b></div>
 <div class="side-me">{}<div><div class="t-title">{}</div><div class="t-small dim">{}</div></div></div>
-<nav>{}{}{}{}{}</nav>
+<nav>{}{}{}{}</nav>
 <div class="side-foot"><button class="linkish {cls}" data-act="side" data-arg="settings">{text}</button><div class="t-small dim">{}</div></div></aside>"#,
         me.map(|p| dot(p, 28)).unwrap_or_default(),
         greeting(now),
         fmt::full_date(now.day()),
         item(route == Route::Home, "home", "Today", "home"),
-        item(matches!(route, Route::Week(_)), "week", "Week", &format!("week:{}", this_week.0)),
         item(route == Route::Pay, "pay", "Pay", "pay"),
         item(route == Route::Inbox, "inbox", &match a.repo.data.unread_count() { 0 => "Inbox".to_string(), n => format!("Inbox <span class=\"badge-count inline\">{n}</span>") }, "inbox"),
         item(route == Route::Settings, "settings", "Settings", "settings"),
@@ -332,7 +332,7 @@ fn sidebar(a: &App, now: LocalTime) -> String {
 /// Phone navigation, iPhone style: a tab bar along the bottom, within thumb reach.
 fn tab_bar(a: &App, now: LocalTime) -> String {
     let route = a.ui.route();
-    let week = a.repo.data.active_work_date(now).week_start();
+    let _ = now;
     let unread = a.repo.data.unread_count();
     let tab = |active: bool, ic: &str, label: &str, arg: &str, badge: usize| {
         format!(
@@ -343,9 +343,8 @@ fn tab_bar(a: &App, now: LocalTime) -> String {
         )
     };
     format!(
-        r#"<nav class="tabbar">{}{}{}{}{}</nav>"#,
+        r#"<nav class="tabbar">{}{}{}{}</nav>"#,
         tab(route == Route::Home, "home", "Today", "home", 0),
-        tab(matches!(route, Route::Week(_)), "week", "Week", &format!("week:{}", week.0), 0),
         tab(route == Route::Pay, "pay", "Pay", "pay", 0),
         tab(route == Route::Inbox, "inbox", "Inbox", "inbox", unread),
         tab(route == Route::Settings, "settings", "Settings", "settings", 0)

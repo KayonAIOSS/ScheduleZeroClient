@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -121,7 +122,19 @@ def main():
                 run_flow(page, name, now)
                 log.close()
                 browser.close()
-            # A brand-new account, created from the app (iPhone).
+            # Ann (the main account) resets all data: wrong phrase first (case-sensitive).
+            ann = login("Ann")
+            try:
+                api("POST", "/api/admin/reset", {"phrase": "iwanttodeletealldata"}, ann)
+                raise SystemExit("reset accepted the wrong phrase")
+            except urllib.error.HTTPError as e:
+                if e.code != 400:
+                    raise
+            api("POST", "/api/admin/reset", {"phrase": "IWantToDeleteAllData"}, ann)
+            if api("GET", "/api/users")["users"]:
+                raise SystemExit("reset left accounts behind")
+            print("reset all data ok")
+            # Setup from the app (iPhone): the first account and the reset password.
             browser = p.webkit.launch()
             ctx = browser.new_context(timezone_id=TZ, locale="en-US", **dict(iphone))
             page = ctx.new_page()
@@ -194,10 +207,47 @@ def run_flow(page, n, now):
     if any(m["read"] == 0 and m["title"] == "Ann will drive you to work" for m in state("Cat")["inbox"]):
         raise SystemExit(f"{n}: mark as read didn't reach the server")
     print(n, "carpool request, answer and mark-as-read synced")
+    # Read messages can be dismissed for good.
+    gone = page.locator(".msg:not(.unread) [data-act=inbox-dismiss]").first.get_attribute("data-arg")
+    page.click(f".msg [data-act=inbox-dismiss][data-arg='{gone}']")
+    page.wait_for_timeout(1200)
+    if any(m["id"] == gone for m in state("Cat")["inbox"]):
+        raise SystemExit(f"{n}: dismissed message is still in the inbox on the server")
+    print(n, "inbox dismiss synced")
 
-    # Week + day editor with the clock panel: Tuesday becomes 5:30 PM - 12:00 AM.
-    side(page, "week:")
-    page.locator(".day-card, .tile-day").nth(1).click()
+    # Clock in early: tap Start on today's card. The clock opens at the time now (5:05 PM).
+    side(page, "home")
+    page.click(".hero [data-act=clock-in]")
+    page.wait_for_selector(".clock-sheet", timeout=5000)
+    shot(page, f"{n}-06a-clock-in")
+    page.click("[data-act=clk-ok]")
+    page.wait_for_timeout(1500)
+    today = now.date().isoformat()
+    got = state("Cat")["people"][IDS["Cat"]].get(today, {}).get("start")
+    if got != 17 * 60 + 5:
+        raise SystemExit(f"{n}: clock-in time didn't reach the server: {got}")
+    print(n, "clock in early synced")
+    # Put today back for the next run (Cat starts at 4:00 PM like Ann).
+    import time as _t
+    api("POST", "/api/schedule", {"days": {today: {"type": "work", "start": 960, "end": 1470, "updated": int(_t.time() * 1000) + 5}}}, login("Cat"))
+
+    # A break put in after its 30 minutes are over: no timer, just a note.
+    page.wait_for_timeout(2500)
+    page.click("[data-act=break-start]")
+    page.wait_for_selector(".clock-sheet", timeout=5000)
+    page.click("[data-act=clk-phase][data-arg=h]") if page.locator("[data-act=clk-phase]").count() else None
+    page.click("[data-act=clk-h][data-arg='16']")
+    page.wait_for_selector("[data-act=clk-m]", timeout=5000)
+    page.click("[data-act=clk-m][data-arg='0']")
+    page.click("[data-act=clk-ok]")
+    page.wait_for_selector("[data-act=notice-close]", timeout=5000)
+    if page.locator(".break-card").count():
+        raise SystemExit(f"{n}: a break that already ended started a timer")
+    page.click("[data-act=notice-close]")
+    print(n, "late break recognised as over")
+
+    # Day editor (from the Coming up cards) with the clock panel: a day becomes 5:30 PM - 12:00 AM.
+    page.locator(".day-card").nth(1).click()
     page.wait_for_selector(".overlay", timeout=5000)
     page.click("[data-act=ed-mode][data-arg='0']")
     page.click("[data-act=ed-pick][data-arg=start]")
@@ -227,10 +277,25 @@ def run_flow(page, n, now):
     if rate != 18.5:
         raise SystemExit(f"{n}: pay rate didn't reach the account: {rate}")
     print(n, "pay rate saved to the account")
+    # Debts: Ann owes Cat $12.50 for gas; Ann sees the same debt.
+    page.click("[data-act=debt-new]")
+    page.select_option("select[data-change=debt-with]", IDS["Ann"])
+    page.fill("[data-input=debt-amount]", "12,50")
+    page.fill("[data-input=debt-note]", "gas " + n)
+    page.click("[data-act=debt-save]")
+    page.wait_for_timeout(1500)
+    shot(page, f"{n}-08b-debts")
+    ann_debts = state("Ann").get("debts", [])
+    if not any(d["amount"] == 12.5 and d["note"] == "gas " + n and d["dir"] == "owed" for d in ann_debts):
+        raise SystemExit(f"{n}: debt didn't reach the other person: {ann_debts}")
+    print(n, "debt shared")
 
     # Settings: profile, nicknames, theme (White base, cyan, iOS style).
     side(page, "settings")
     shot(page, f"{n}-09-settings")
+    # Only the server's main account (Ann, the first) can reset all data.
+    if page.locator("[data-act=reset-go]:not([disabled])").count() or page.locator("[data-act=reset-show]:not([disabled])").count():
+        raise SystemExit(f"{n}: reset all data is open to someone who isn't the main account")
     page.click("[data-act=theme-tab][data-arg=white]")
     page.click("[data-act=theme-accent][data-arg=cyan]")
     page.click("[data-act=theme-style][data-arg=ios]")
@@ -270,9 +335,11 @@ def run_flow(page, n, now):
 
 def create_account_flow(page):
     page.goto(BASE + "/ScheduleZero/")
-    page.wait_for_selector("[data-act=acct-new]", timeout=20000)
-    page.click("[data-act=acct-new]")
-    page.wait_for_selector("#acct-name", timeout=5000)
+    # An empty server opens straight to setup.
+    page.wait_for_selector("#acct-reset", timeout=20000)
+    if page.input_value("#acct-reset") != "IWantToDeleteAllData":
+        raise SystemExit("setup doesn't default the reset password")
+    page.fill("#acct-reset", "Delete Everything Now")
     page.fill("#acct-name", "Dee")
     page.click("[data-act=acct-swatch][data-arg='180:100']")  # cyan
     page.click("[data-act=acct-tab][data-arg='1']")
@@ -286,9 +353,16 @@ def create_account_flow(page):
     shot(page, "create-02-home")
     users = api("GET", "/api/users")["users"]
     dee = [u for u in users if u["name"] == "Dee"]
-    if not dee or dee[0]["color"] != "#00FFFF" or dee[0]["accent"] != "#000000" or not dee[0]["hasPassword"]:
+    if not dee or dee[0]["color"] != "#00FFFF" or dee[0]["accent"] != "#000000" or not dee[0]["hasPassword"] or not dee[0].get("owner"):
         raise SystemExit(f"account from the app wasn't created right: {dee}")
-    print("account created from the app")
+    # The reset password viewer shows what was picked at setup.
+    page.click("[data-act=side][data-arg=settings]")
+    page.click("[data-act=reset-show]")
+    page.wait_for_selector(".phrase", timeout=10000)
+    if page.inner_text(".phrase").strip() != "Delete Everything Now":
+        raise SystemExit("reset password viewer shows the wrong phrase")
+    shot(page, "create-03-reset-phrase")
+    print("setup from the app: main account and reset password")
 
 
 if __name__ == "__main__":

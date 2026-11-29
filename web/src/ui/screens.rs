@@ -8,8 +8,6 @@ use crate::sync::{Auth, Connection};
 use crate::time::{fmt, Day, LocalTime};
 use std::fmt::Write;
 
-const MAX_WEEKS_BACK: i32 = 8;
-const MAX_WEEKS_AHEAD: i32 = 8;
 
 // ---- Home -------------------------------------------------------------------------------------
 
@@ -22,6 +20,9 @@ pub fn home(a: &App, now: LocalTime) -> String {
     let last_week = this_week.plus(-7);
 
     let mut banners = String::new();
+    if let Some(n) = &a.ui.notice {
+        banners.push_str(&info_banner("Heads up", n, &btn("filled", "OK", "notice-close", "")));
+    }
     if let Some(me) = data.me {
         if !me.has_password() {
             banners.push_str(&info_banner(
@@ -128,8 +129,33 @@ fn install_banner(a: &App) -> String {
     String::new()
 }
 
+/// After today's shift is done: just my own hours tomorrow, nothing about anyone else.
+fn tomorrow_preview(data: &AppData, d: Day) -> String {
+    let t = d.plus(1);
+    let use24 = data.settings.use24h;
+    let body = match data.plan(t) {
+        Some(DayPlan::Work { start, end }) => format!(
+            r#"<div class="t-title">{}</div><div class="t-title">– {}</div>"#,
+            fmt::work_minutes(start, use24),
+            fmt::work_minutes(end, use24)
+        ),
+        Some(DayPlan::Off) => r#"<div class="t-title">Day off</div>"#.into(),
+        None => r#"<div class="t-body dim">Not set</div>"#.into(),
+    };
+    format!(r#"<div class="tomorrow" role="button" tabindex="0" data-act="edit" data-arg="{}"><div class="t-label dim">TOMORROW</div>{body}</div>"#, t.0)
+}
+
+/// Today's shift is over and you're home.
+fn shift_done(data: &AppData, d: Day, now: LocalTime) -> bool {
+    match data.plan(d) {
+        Some(DayPlan::Work { end, .. }) => now >= data.home_time(d).unwrap_or(d.at(end)),
+        _ => false,
+    }
+}
+
 fn hero(data: &AppData, d: Day, now: LocalTime) -> String {
     let plan = data.plan(d);
+    let done = shift_done(data, d, now);
     let carry_over = d != now.day();
     let use24 = data.settings.use24h;
     let label = if carry_over { format!("TONIGHT · {}'S SHIFT", fmt::day_name(d).to_uppercase()) } else { "TODAY".into() };
@@ -152,17 +178,18 @@ fn hero(data: &AppData, d: Day, now: LocalTime) -> String {
         .iter()
         .filter_map(|dir| data.ride_summary(d, *dir).map(|s| format!("{}: {s}", dir.title())))
         .collect();
-    let ride_line = if rides.is_empty() {
+    let ride_line = if rides.is_empty() || done {
         String::new()
     } else {
         format!(r#"<div class="ride-line mt14">{}<span>{}</span></div>"#, icon("car"), esc(&rides.join(" · ")))
     };
+    let body = if done { format!(r#"<div class="hero-split"><div class="grow">{body}</div>{}</div>"#, tomorrow_preview(data, d)) } else { body };
     format!(
         r#"<div class="card hero"><div class="row center"><span class="t-label accent grow">{}</span>{}{}</div>{body}{ride_line}{}</div>"#,
         esc(&label),
-        car_btn(d, data),
+        if done { String::new() } else { car_btn(d, data) },
         icon_btn("edit", "Edit today", "edit", &d.0.to_string(), false),
-        also_working(data, d)
+        if done { String::new() } else { also_working(data, d) }
     )
 }
 
@@ -184,6 +211,12 @@ fn work_hero(data: &AppData, d: Day, start_m: i32, end_m: i32, now: LocalTime) -
         ("Shift complete", "Done".into(), "Nice work today".into())
     };
     let mut out = format!(r#"<div class="t-title dim">{label}</div><div class="t-display">{big}</div><div class="t-body-l accent">{}</div>"#, esc(&sub));
+    if now >= home {
+        let _ = write!(out, r#"<div class="t-small dim mt8">{} shift · {}</div>"#, fmt::duration((end_m - start_m) as i64), fmt::shift(start_m, end_m, use24));
+        return out;
+    }
+    // Start and End can be tapped to clock in or out early (or late) while the day is on.
+    let open = now < home;
     if now >= start && now < end {
         let pct = ((now.0 - start.0) as f64 / (end.0 - start.0).max(1) as f64 * 100.0).clamp(0.0, 100.0);
         let _ = write!(out, r#"<div class="progress mt12"><div style="width:{pct:.1}%"></div></div>"#);
@@ -194,10 +227,10 @@ fn work_hero(data: &AppData, d: Day, start_m: i32, end_m: i32, now: LocalTime) -
     let _ = write!(
         out,
         r#"<div class="tiles mt18">{}{}{}{}</div>"#,
-        tile("Leave", leave, d, use24, false),
-        tile("Start", start, d, use24, true),
-        tile("End", end, d, use24, true),
-        tile("Home", home, d, use24, false)
+        tile("Leave", leave, d, use24, false, None),
+        tile("Start", start, d, use24, true, open.then_some("clock-in")),
+        tile("End", end, d, use24, true, open.then_some("clock-out")),
+        tile("Home", home, d, use24, false, None)
     );
     let remind = match data.reminder_time(d) {
         Some(at) if at > now => {
@@ -249,7 +282,7 @@ fn break_panel(data: &AppData) -> String {
     )
 }
 
-fn tile(label: &str, t: LocalTime, work_day: Day, use24: bool, emphasize: bool) -> String {
+fn tile(label: &str, t: LocalTime, work_day: Day, use24: bool, emphasize: bool, act: Option<&str>) -> String {
     let text = fmt::time(t, use24);
     let (main, ampm) = if use24 { (text.clone(), String::new()) } else {
         let mut p = text.splitn(2, ' ');
@@ -262,9 +295,11 @@ fn tile(label: &str, t: LocalTime, work_day: Day, use24: bool, emphasize: bool) 
     if sub.is_empty() {
         sub.push_str("&nbsp;");
     }
+    let tap = act.map(|a| format!(r#" role="button" tabindex="0" data-act="{a}" data-arg="{}""#, work_day.0)).unwrap_or_default();
     format!(
-        r#"<div class="tile{}"><span class="t-label">{}</span><span class="tile-time">{main}</span><span class="t-label">{sub}</span></div>"#,
+        r#"<div class="tile{}{}"{tap}><span class="t-label">{}</span><span class="tile-time">{main}</span><span class="t-label">{sub}</span></div>"#,
         if emphasize { " em" } else { "" },
+        if act.is_some() { " tap" } else { "" },
         label.to_uppercase()
     )
 }
@@ -298,149 +333,12 @@ fn week_summary(data: &AppData, week: Day, today: Day) -> String {
         .map(|r| format!(r#"<div class="t-small dim">≈ {} before tax</div>"#, fmt::money(r * minutes as f64 / 60.0)))
         .unwrap_or_default();
     format!(
-        r#"<div class="card summary" role="button" tabindex="0" data-act="nav" data-arg="week:{}"><div class="row end"><div class="grow"><div class="t-label accent">THIS WEEK</div><div class="t-small dim">{}</div></div><div class="right"><div class="t-title">{} · {}</div>{pay}</div></div><div class="mt12">{}</div></div>"#,
+        r#"<div class="card summary" role="button" tabindex="0" data-act="nav" data-arg="pay" data-week="{}"><div class="row end"><div class="grow"><div class="t-label accent">THIS WEEK</div><div class="t-small dim">{}</div></div><div class="right"><div class="t-title">{} · {}</div>{pay}</div></div><div class="mt12">{}</div></div>"#,
         week.0,
         fmt::week_range(week),
         fmt::hours(minutes),
         shift_count(data.week_shift_count(week)),
         week_strip(week, data, today)
-    )
-}
-
-// ---- Week -------------------------------------------------------------------------------------
-
-fn relative_week(offset: i32) -> String {
-    match offset {
-        0 => "This week".into(),
-        1 => "Next week".into(),
-        -1 => "Last week".into(),
-        n if n > 1 => format!("In {n} weeks"),
-        n => format!("{} weeks ago", -n),
-    }
-}
-
-pub fn week(a: &App, now: LocalTime, week: Day) -> String {
-    let data = &a.repo.data;
-    let active = data.active_work_date(now);
-    let current = active.week_start();
-    let prev = week.plus(-7);
-    let offset = (week.0 - current.0) / 7;
-    let nav = format!(
-        r#"<div class="row center">{}<div class="grow center-text"><div class="t-title-l">{}</div><div class="t-body dim">{}</div></div>{}</div>{}"#,
-        icon_btn("left", "Previous week", "week-go", &prev.0.to_string(), offset <= -MAX_WEEKS_BACK),
-        relative_week(offset),
-        fmt::week_range(week),
-        icon_btn("right", "Next week", "week-go", &week.plus(7).0.to_string(), offset >= MAX_WEEKS_AHEAD),
-        if offset != 0 { format!(r#"<button class="btn text full" data-act="week-go" data-arg="{}">Jump to this week</button>"#, current.0) } else { String::new() }
-    );
-    let empty = if !data.has_any_entry(week) {
-        let mut actions = btn("filled", "Start with Monday", "edit", &week.0.to_string());
-        if data.has_any_entry(prev) {
-            actions.push_str(&btn("outlined", "Copy previous", "copy-week", &format!("{}:{}", prev.0, week.0)));
-        }
-        info_banner("Nothing entered for this week", "Tap a day below to add hours, then use \"Save & next\" to move through the week.", &actions)
-    } else {
-        String::new()
-    };
-    let help = r#"<p class="t-small dim center-text help">Weeks run Monday to Sunday and reset at Sunday 11:59 PM, so last week's hours are never reused by accident. You can enter next week any time before then and it'll load on its own. Shifts that end after midnight (up to 2 AM) count toward the day they started.</p>"#;
-    let has_prev = data.has_any_entry(prev);
-    let has_unset = AppData::week_days(week).iter().any(|d| data.plan(*d).is_none());
-    let has_any = data.has_any_entry(week);
-    let tools = [
-        ("Copy previous week", "copy-week", format!("{}:{}", prev.0, week.0), !has_prev),
-        ("Mark unset days as off", "mark-off", week.0.to_string(), !has_unset),
-        ("Clear this week", "clear-week", week.0.to_string(), !has_any),
-    ];
-
-    if a.ui.desktop {
-        let tool_btns: String = tools.iter().map(|(l, act, arg, dis)| btn_disabled("outlined", l, act, arg, *dis)).collect();
-        let mut grid = String::new();
-        for d in AppData::week_days(week) {
-            grid.push_str(&day_tile(d, data, now, d == active));
-        }
-        return format!(
-            r#"<div class="d-head"><div class="t-headline">Week schedule</div><div class="row gap8 wrap">{tool_btns}</div></div>
-<div class="card pad16 week-nav">{nav}</div>{}{empty}<div class="week-grid">{grid}</div>{}{}{help}"#,
-            week_stats(data, week),
-            section("Everyone this week"),
-            sheets::week_table(active, week, data)
-        );
-    }
-
-    let mut days = String::new();
-    for d in AppData::week_days(week) {
-        let label = (d == active).then(|| format!("{} · Today", fmt::day_name(d)));
-        days.push_str(&day_card(d, data, now, label.as_deref(), d == active));
-    }
-    let menu = if a.ui.menu_open {
-        let items: String = tools
-            .iter()
-            .map(|(l, act, arg, dis)| format!(r#"<button class="menu-item" data-act="{act}" data-arg="{arg}"{}>{l}</button>"#, if *dis { " disabled" } else { "" }))
-            .collect();
-        format!(r#"<div class="menu-scrim" data-act="menu"></div><div class="menu">{items}</div>"#)
-    } else {
-        String::new()
-    };
-    format!(
-        r#"{}{menu}<div class="content">{nav}{}{empty}{}{days}{help}</div>"#,
-        top_bar(r#"<span class="t-title-l">Week</span>"#, false, &icon_btn("more", "More", "menu", "", false)),
-        week_stats(data, week),
-        section("Monday – Sunday")
-    )
-}
-
-fn week_stats(data: &AppData, week: Day) -> String {
-    let days = AppData::week_days(week);
-    let minutes = data.week_minutes(week);
-    let off = days.iter().filter(|d| data.plan(**d) == Some(DayPlan::Off)).count();
-    let unset = days.iter().filter(|d| data.plan(**d).is_none()).count();
-    let pay = data
-        .prefs
-        .hourly_rate
-        .map(|r| format!(r#"<div class="t-small dim center-text pb12">Estimated pay ≈ {} before tax</div>"#, fmt::money(r * minutes as f64 / 60.0)))
-        .unwrap_or_default();
-    let stat = |v: String, l: &str| format!(r#"<div class="stat"><div class="t-title-l">{v}</div><div class="t-small dim">{l}</div></div>"#);
-    format!(
-        r#"<div class="card stats"><div class="row">{}{}{}{}</div>{pay}</div>"#,
-        stat(fmt::hours(minutes), "hours"),
-        stat(data.week_shift_count(week).to_string(), "shifts"),
-        stat(off.to_string(), "off"),
-        stat(unset.to_string(), "not set")
-    )
-}
-
-/// Desktop week grid cell.
-fn day_tile(d: Day, data: &AppData, now: LocalTime, today: bool) -> String {
-    let use24 = data.settings.use24h;
-    let plan = data.plan(d);
-    let body = match plan {
-        Some(DayPlan::Work { start, end }) => format!(
-            r#"<div class="t-title">{}</div><div class="t-title">– {}</div><div class="t-small dim">{} · leave {}</div>"#,
-            fmt::work_minutes(start, use24),
-            fmt::work_minutes(end, use24),
-            fmt::hours(end - start),
-            fmt::time(data.leave_time(d).unwrap_or(d.at(start)), use24)
-        ),
-        Some(DayPlan::Off) => r#"<div class="t-title secondary">Day off</div>"#.into(),
-        None => r#"<div class="t-body dim">Not entered</div>"#.into(),
-    };
-    let remind = match (plan, data.reminder_time(d)) {
-        (Some(DayPlan::Work { .. }), Some(at)) if at > now => reminder_icon(d, data.reminder_enabled(d)),
-        _ => String::new(),
-    };
-    format!(
-        r#"<div class="card tile-day {}{}" role="button" tabindex="0" data-act="edit" data-arg="{}"><div class="row center"><span class="t-label grow">{} {}</span>{remind}</div>{body}<div class="grow"></div><div class="row center"><span class="grow row">{}</span>{}</div></div>"#,
-        match plan {
-            Some(DayPlan::Work { .. }) => "work",
-            Some(DayPlan::Off) => "off",
-            None => "none",
-        },
-        if today { " hl" } else { "" },
-        d.0,
-        fmt::day_short(d).to_uppercase(),
-        d.day_of_month(),
-        others_dots(d, data),
-        car_btn(d, data)
     )
 }
 
@@ -661,6 +559,7 @@ pub fn settings(a: &App, now: LocalTime) -> String {
     }
 
     groups.push(group("Data", &action_row("Clear all my schedules", "Removes every day you've entered, on all your devices.", "Clear", "clear-all")));
+    groups.push(reset_group(a));
 
     let footer = format!(
         r#"<div class="t-small dim center-text mt8">ScheduleZero web {}{}</div>"#,
@@ -674,6 +573,36 @@ pub fn settings(a: &App, now: LocalTime) -> String {
     format!(
         r#"{}<div class="content">{all}{footer}</div>"#,
         top_bar(r#"<span class="t-title-l">Settings</span>"#, false, "")
+    )
+}
+
+/// Reset all data: everyone's accounts, schedules, carpools, messages and debts, on every server.
+/// Only the server's main account can use it; for everyone else it's greyed out.
+fn reset_group(a: &App) -> String {
+    let owner = a.repo.data.is_owner();
+    let dis = !owner || a.ui.reset_busy;
+    let err = a.ui.reset_error.as_ref().map(|e| format!(r#"<div class="t-small error mt8">{}</div>"#, esc(e))).unwrap_or_default();
+    let body = format!(
+        r#"<div class="list-col{}"><div class="t-title">Reset all data</div><div class="t-small dim">Deletes every account, schedule, carpool, message and debt on both servers. Everyone starts over at setup. To confirm, type the reset password (case-sensitive).</div>
+<div class="row gap8 mt10 wrap">{}</div>
+<label class="field mt10"><span class="field-label">Reset password</span><span class="field-box"><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" id="reset-text" data-input="reset-text" value="{}"{}></span></label>
+<button class="btn danger full mt10" data-act="reset-go"{}>{}</button>{err}</div>"#,
+        if owner { "" } else { " disabled-group" },
+        btn_disabled("outlined", "Show reset password", "reset-show", "", !owner),
+        esc(&a.ui.reset_text),
+        if owner { "" } else { " disabled" },
+        if dis { " disabled" } else { "" },
+        if a.ui.reset_busy { "Resetting…" } else { "Reset" }
+    );
+    group("Reset all data", &body)
+}
+
+/// The reset password in plain text, to copy into the box.
+pub fn phrase_popup(phrase: &str) -> String {
+    format!(
+        r#"<div class="overlay as-dialog" data-key="ov-phrase"><div class="scrim" data-act="phrase-close"></div><div class="sheet" role="dialog" aria-modal="true"><div class="t-headline-s">Reset password</div><div class="t-body dim mt6">Type or paste this into the box to reset all data. It's case-sensitive.</div><div class="phrase mt12">{}</div><div class="row mt16"><span class="grow"></span>{}</div></div></div>"#,
+        esc(phrase),
+        btn("filled", "Close", "phrase-close", "")
     )
 }
 
@@ -741,7 +670,7 @@ pub fn inbox(a: &App) -> String {
     for m in &data.inbox {
         let unread = m.read == 0;
         let sender = crate::model::Person::from_id(&m.from).map(|p| dot(p, 12)).unwrap_or_default();
-        let mark = if unread { btn("text", "Mark as read", "inbox-read", &m.id) } else { String::new() };
+        let mark = if unread { btn("text", "Mark as read", "inbox-read", &m.id) } else { btn("text", "Dismiss", "inbox-dismiss", &m.id) };
         list.push_str(&format!(
             r#"<div class="card msg{}" data-key="msg-{}"><div class="row center gap8">{}{sender}<span class="t-title grow">{}</span><span class="t-small dim nowrap">{}</span></div><div class="t-body dim mt4">{}</div><div class="row center mt6"><span class="grow"></span>{mark}{}</div></div>"#,
             if unread { " unread" } else { "" },

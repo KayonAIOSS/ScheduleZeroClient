@@ -146,6 +146,8 @@ impl Repo {
         self.data.others = Default::default();
         self.data.inbox.clear();
         self.data.carpools.clear();
+        self.data.debts.clear();
+        self.data.break_state = None;
     }
 
     // ---- carpools & inbox -------------------------------------------------------------------

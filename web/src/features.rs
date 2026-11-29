@@ -1,7 +1,7 @@
 //! Taps for the newer features: the clock panel, breaks, accounts and profile, nicknames, themes,
 //! pay rate and the schedule photo import. `actions.rs` hands anything it doesn't know to `click`.
 
-use crate::app::{self, with, with_mut, AccountForm, ClockPicker, ClockTarget, EditMode, OcrDay, OcrSheet};
+use crate::app::{self, with, with_mut, AccountForm, ClockPicker, ClockTarget, DebtForm, EditMode, OcrDay, OcrSheet};
 use crate::browser::{self, local_now, local_to_ms, now_ms};
 use crate::model::{work_time, BreakState, DayPlan};
 use crate::sync;
@@ -61,17 +61,18 @@ impl AccountForm {
 
 // ---- clock panel -----------------------------------------------------------------------------
 
-/// Work-day minutes (720..1560) <-> a clock time.
+/// Work-day minutes (300..1560) <-> a clock time.
 pub fn work_to_clock(m: i32) -> (u32, u32) {
     (((m / 60) % 24) as u32, (m % 60) as u32)
 }
 
+/// Clock times before 5 AM belong to the night after the work day (up to 2 AM).
 pub fn clock_to_work(h: u32, m: u32) -> i32 {
-    let base = if h < 12 { h + 24 } else { h };
+    let base = if h < 5 { h + 24 } else { h };
     (base * 60 + m) as i32
 }
 
-/// Allowed for a shift time: 12:00 PM .. 2:00 AM.
+/// Allowed for a shift time: 5:00 AM .. 2:00 AM.
 pub fn work_ok(h: u32, m: u32) -> bool {
     let w = clock_to_work(h, m);
     (work_time::MIN..=work_time::MAX).contains(&w)
@@ -90,6 +91,12 @@ pub fn open_clock(target: ClockTarget) {
             }
             ClockTarget::OcrStart(i) => (a.ui.ocr.as_ref().and_then(|o| o.days.get(i)).map(|x| x.start).unwrap_or(960), true),
             ClockTarget::OcrEnd(i) => (a.ui.ocr.as_ref().and_then(|o| o.days.get(i)).map(|x| x.end).unwrap_or(1440), true),
+            // Clocking in or out: starts at the time now.
+            ClockTarget::ClockIn(_) | ClockTarget::ClockOut(_) => {
+                let n = local_now();
+                let (h, m) = (n.hour() as u32, n.minute() as u32);
+                if work_ok(h, m) { (clock_to_work(h, m), true) } else { ((h * 60 + m) as i32, true) }
+            }
         }
     });
     let (hour, minute) = work_to_clock(minutes_of_day);
@@ -142,6 +149,22 @@ fn finish_clock() {
             app::commit();
         }
         ClockTarget::BreakStart => start_break(h, m),
+        ClockTarget::ClockIn(d) | ClockTarget::ClockOut(d) => {
+            let w = clock_to_work(h, m);
+            let msg = with_mut(|a| {
+                let Some(DayPlan::Work { start, end }) = a.repo.data.plan(d) else { return None };
+                let (s, e, what) = if matches!(c.target, ClockTarget::ClockIn(_)) { (w, end, "in") } else { (start, w, "out") };
+                if e <= s {
+                    return Some(if what == "in" { "That's after your shift ends." } else { "That's before your shift starts." });
+                }
+                a.repo.set_plan(d, Some(DayPlan::Work { start: s, end: e }), sync::edit_time());
+                None
+            });
+            match msg {
+                Some(m) => with_mut(|a| a.ui.notice = Some(m.into())),
+                None => app::commit_schedule(),
+            }
+        }
     }
 }
 
@@ -155,6 +178,12 @@ fn start_break(h: u32, m: u32) {
         at = LocalTime(at.0 - 86_400); // e.g. picked 11:50 PM just after midnight
     }
     let start = local_to_ms(at);
+    // Put in after the fact: the 30 minutes are already up, so you're most likely back at work.
+    if start + BreakState::LENGTH_MS <= now_ms() {
+        with_mut(|a| a.ui.notice = Some("That break is already over (30 minutes have passed), so you've probably clocked back in. No timer started.".into()));
+        crate::dom::request_render();
+        return;
+    }
     with_mut(|a| a.repo.data.break_state = Some(BreakState { start, end: start + BreakState::LENGTH_MS, stage: 0 }));
     app::commit();
 }
@@ -259,12 +288,66 @@ fn ocr_save() {
     app::commit_schedule();
 }
 
+// ---- debts -----------------------------------------------------------------------------------
+
+fn debt(f: impl FnOnce(&mut DebtForm)) {
+    with_mut(|a| {
+        if let Some(d) = a.ui.debt.as_mut() {
+            f(d);
+            d.error = None;
+        }
+    });
+}
+
+fn debt_save() {
+    let Some(f) = with(|a| a.ui.debt.clone()) else { return };
+    if f.busy {
+        return;
+    }
+    let amount = parse_rate(&f.amount).1;
+    let err = if amount.is_none() {
+        Some("Enter an amount, like 12.50.")
+    } else if f.with.is_empty() && f.name.trim().is_empty() {
+        Some("Who is it with?")
+    } else {
+        None
+    };
+    if let Some(e) = err {
+        with_mut(|a| {
+            if let Some(d) = a.ui.debt.as_mut() {
+                d.error = Some(e.into());
+            }
+        });
+        return;
+    }
+    debt(|d| d.busy = true);
+    let body = json!({"with": f.with, "name": f.name.trim(), "dir": f.dir, "amount": amount, "note": f.note.trim()});
+    spawn_local(async move {
+        let r = sync::save_debt(body).await;
+        with_mut(|a| match r {
+            Ok(()) => a.ui.debt = None,
+            Err(e) => {
+                if let Some(d) = a.ui.debt.as_mut() {
+                    d.busy = false;
+                    d.error = Some(e);
+                }
+            }
+        });
+        crate::dom::request_render();
+    });
+}
+
 // ---- accounts ------------------------------------------------------------------------------
 
 pub fn new_account_form() -> AccountForm {
     // A random bright colour to start from.
     let hue = (js_sys::Math::random() * 360.0).floor();
     AccountForm { hue, sat: 85.0, acc_hue: hue, acc_sat: 85.0, acc_val: 100.0, ..Default::default() }
+}
+
+/// The setup screen on an empty server: its main account and the reset password.
+pub fn setup_form() -> AccountForm {
+    AccountForm { setup: true, reset_phrase: "IWantToDeleteAllData".into(), ..new_account_form() }
 }
 
 fn profile_form() -> Option<AccountForm> {
@@ -297,6 +380,8 @@ fn save_account() {
         Some("Use at least 4 characters for the password.")
     } else if !f.editing && f.password != f.password2 {
         Some("Passwords don't match.")
+    } else if f.setup && f.reset_phrase.trim().is_empty() {
+        Some("Pick a reset password (it can stay IWantToDeleteAllData).")
     } else {
         None
     };
@@ -312,7 +397,7 @@ fn save_account() {
         let r = if f.editing {
             sync::update_profile(json!({"name": name, "color": f.color(), "accent": f.accent()})).await
         } else {
-            sync::create_account(name, f.color(), f.accent(), f.password.clone()).await
+            sync::create_account(name, f.color(), f.accent(), f.password.clone(), f.setup.then(|| f.reset_phrase.trim().to_string())).await
         };
         with_mut(|a| match r {
             Ok(()) => a.ui.account = None,
@@ -478,6 +563,88 @@ pub fn click(act: &str, arg: &str) -> bool {
             }
         }
         "ocr-save" => ocr_save(),
+        // ---- clocking in / out early (tap Start or End on today's card) ----
+        "clock-in" => {
+            if let Ok(d) = arg.parse::<i32>() {
+                open_clock(ClockTarget::ClockIn(Day(d)));
+            }
+        }
+        "clock-out" => {
+            if let Ok(d) = arg.parse::<i32>() {
+                open_clock(ClockTarget::ClockOut(Day(d)));
+            }
+        }
+        "notice-close" => with_mut(|a| a.ui.notice = None),
+        // ---- inbox ----
+        "inbox-dismiss" => {
+            let id = arg.to_string();
+            spawn_local(sync::dismiss_messages(vec![id]));
+        }
+        // ---- reset all data (the main account only) ----
+        "reset-show" => {
+            with_mut(|a| a.ui.reset_error = None);
+            spawn_local(async {
+                let r = sync::reset_phrase().await;
+                with_mut(|a| match r {
+                    Ok(p) => a.ui.show_phrase = Some(p),
+                    Err(e) => a.ui.reset_error = Some(e),
+                });
+                crate::dom::request_render();
+            });
+        }
+        "phrase-close" => with_mut(|a| a.ui.show_phrase = None),
+        "reset-go" => {
+            let phrase = with(|a| a.ui.reset_text.clone());
+            if phrase.is_empty() {
+                with_mut(|a| a.ui.reset_error = Some("Type the reset password first.".into()));
+                return true;
+            }
+            with_mut(|a| {
+                a.ui.reset_busy = true;
+                a.ui.reset_error = None;
+            });
+            spawn_local(async move {
+                let r = sync::reset_all(phrase).await;
+                with_mut(|a| {
+                    a.ui.reset_busy = false;
+                    if let Err(e) = r {
+                        a.ui.reset_error = Some(e);
+                    }
+                });
+                crate::dom::request_render();
+            });
+        }
+        // ---- pay: week summary and debts ----
+        "pay-week" => {
+            if let Ok(n) = arg.parse::<i32>() {
+                with_mut(|a| a.ui.pay_week = n.clamp(-8, 8));
+            }
+        }
+        "debt-new" => with_mut(|a| {
+            let first = a.repo.data.other_people().first().map(|p| p.id()).unwrap_or_default();
+            a.ui.debt = Some(DebtForm { with: first, dir: "owed".into(), ..Default::default() });
+        }),
+        "debt-cancel" => with_mut(|a| a.ui.debt = None),
+        "debt-dir" => debt(|d| d.dir = if arg == "owe" { "owe".into() } else { "owed".into() }),
+        "debt-save" => debt_save(),
+        "debt-paid" | "debt-unpaid" => {
+            let body = json!({"id": arg, "paid": if act == "debt-paid" { now_ms() } else { 0 }});
+            spawn_local(async move {
+                if let Err(e) = sync::save_debt(body).await {
+                    with_mut(|a| a.ui.notice = Some(e));
+                    crate::dom::request_render();
+                }
+            });
+        }
+        "debt-del" => {
+            let body = json!({"id": arg, "deleted": now_ms()});
+            spawn_local(async move {
+                if let Err(e) = sync::save_debt(body).await {
+                    with_mut(|a| a.ui.notice = Some(e));
+                    crate::dom::request_render();
+                }
+            });
+        }
         "ocr-retry" => ocr(|o| {
             o.days.clear();
             o.error = None;
@@ -492,6 +659,14 @@ pub fn input(name: &str, value: &str) -> Option<bool> {
     let f = || value.parse::<f64>().ok();
     match name {
         "acct-name" => account(|x| x.name = value.chars().take(24).collect()),
+        "acct-reset" => account(|x| x.reset_phrase = value.chars().take(80).collect()),
+        "reset-text" => with_mut(|a| {
+            a.ui.reset_text = value.to_string();
+            a.ui.reset_error = None;
+        }),
+        "debt-amount" => debt(|d| d.amount = value.chars().take(10).collect()),
+        "debt-name" => debt(|d| d.name = value.chars().take(40).collect()),
+        "debt-note" => debt(|d| d.note = value.chars().take(140).collect()),
         "acct-pw" => account(|x| x.password = value.to_string()),
         "acct-pw2" => account(|x| x.password2 = value.to_string()),
         "acct-hue" => account(|x| x.hue = f().unwrap_or(x.hue)),
@@ -516,6 +691,11 @@ pub fn input(name: &str, value: &str) -> Option<bool> {
 
 /// Fields saved when you leave them (not on every key).
 pub fn change(name: &str, value: &str) -> bool {
+    if name == "debt-with" {
+        debt(|d| d.with = value.to_string());
+        crate::dom::request_render();
+        return true;
+    }
     if let Some(id) = name.strip_prefix("nick:") {
         let (id, nick) = (id.to_string(), value.split_whitespace().collect::<Vec<_>>().join(" "));
         let nick: String = nick.chars().take(24).collect();
@@ -571,7 +751,9 @@ mod tests {
         assert_eq!(clock_to_work(1, 30), 1530);
         assert_eq!(clock_to_work(23, 45), 1425);
         assert!(work_ok(12, 0) && work_ok(2, 0) && work_ok(0, 30));
-        assert!(!work_ok(2, 5) && !work_ok(9, 0) && !work_ok(11, 55));
+        assert!(work_ok(5, 0) && work_ok(9, 0) && work_ok(11, 55));
+        assert!(!work_ok(2, 5) && !work_ok(4, 59));
+        assert_eq!(clock_to_work(6, 0), 360);
     }
 
     #[test]

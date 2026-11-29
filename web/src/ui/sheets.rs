@@ -225,7 +225,7 @@ fn compare(d: Day, data: &AppData) -> String {
             plan_text(plan, use24)
         );
     }
-    let axis: String = [(720, "12p"), (960, "4p"), (1200, "8p"), (1440, "12a"), (1560, "2a")]
+    let axis: String = [(360, "6a"), (720, "12p"), (960, "4p"), (1200, "8p"), (1440, "12a"), (1560, "2a")]
         .iter()
         .map(|(m, l)| format!(r#"<span style="left:{:.2}%">{l}</span>"#, (*m - work_time::MIN) as f64 / span * 100.0))
         .collect();

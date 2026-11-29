@@ -14,8 +14,6 @@ const DATA_KEY: &str = "sz.data.v1";
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Route {
     Home,
-    /// Week screen showing the week starting on this Monday.
-    Week(Day),
     Settings,
     Inbox,
     Pay,
@@ -30,6 +28,24 @@ pub enum ClockTarget {
     BreakStart,
     OcrStart(usize),
     OcrEnd(usize),
+    /// Tapped Start on today's card: when did you clock in?
+    ClockIn(Day),
+    /// Tapped End: when did you clock out?
+    ClockOut(Day),
+}
+
+/// Adding a debt on the Pay tab.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct DebtForm {
+    /// Account id, or "" for someone without an account (then `name`).
+    pub with: String,
+    pub name: String,
+    /// "owe" (I owe them) or "owed" (they owe me).
+    pub dir: String,
+    pub amount: String,
+    pub note: String,
+    pub error: Option<String>,
+    pub busy: bool,
 }
 
 /// The clock panel: Android-style dial or iOS-style wheels (same time either way).
@@ -66,6 +82,9 @@ pub struct AccountForm {
     pub password2: String,
     pub error: Option<String>,
     pub busy: bool,
+    /// Setting up an empty server: this is its main account, and it picks the reset password.
+    pub setup: bool,
+    pub reset_phrase: String,
 }
 
 /// One day read from a schedule photo, for checking before saving.
@@ -168,6 +187,18 @@ pub struct Ui {
     /// Theme picker: which base tab is open.
     pub theme_tab: Option<&'static str>,
     pub profile_error: Option<String>,
+    /// A one-off message on Today (e.g. "that break is already over").
+    pub notice: Option<String>,
+    /// Pay tab: which week the summary shows (0 = this week).
+    pub pay_week: i32,
+    pub debt: Option<DebtForm>,
+    /// "Reset all data": the typed phrase, the phrase being shown, progress.
+    pub reset_text: String,
+    pub reset_error: Option<String>,
+    pub reset_busy: bool,
+    pub show_phrase: Option<String>,
+    /// The server has no accounts yet: show the setup screen.
+    pub setup_needed: bool,
 }
 
 impl Ui {

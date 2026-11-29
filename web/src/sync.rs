@@ -565,13 +565,22 @@ async fn live_loop(gen: u32) {
             }
             match with(|a| a.saved.token(&server)) {
                 None => {
-                    if let Ok(has) = auth_status(&server, me).await {
-                        if alive(gen) {
-                            set_needs_password(has, &server);
+                    match auth_status(&server, me).await {
+                        Ok(has) => {
+                            if alive(gen) {
+                                set_needs_password(has, &server);
+                            }
+                            reached = true;
+                            waiting_for_password = true;
+                            break;
                         }
-                        reached = true;
-                        waiting_for_password = true;
-                        break;
+                        // The account is gone (all data was reset): back to "Who's this?".
+                        Err(FetchError::Http(400, _)) => {
+                            account_gone();
+                            reached = true;
+                            break;
+                        }
+                        Err(_) => {}
                     }
                 }
                 Some(t) => {
@@ -631,9 +640,13 @@ fn apply_state(server: &str, v: &Value) {
     let before: Vec<String> = with(|a| a.repo.data.inbox.iter().map(|m| m.id.clone()).collect());
     let prefs: Option<Prefs> = (!unchanged).then(|| serde_json::from_value(v["prefs"].clone()).ok()).flatten();
     let users: Option<Vec<User>> = (!unchanged).then(|| serde_json::from_value(v["users"].clone()).ok()).flatten();
+    let debts: Option<Vec<crate::model::Debt>> = (!unchanged).then(|| serde_json::from_value(v["debts"].clone()).ok()).flatten();
     with_mut(|a| {
         if let Some(u) = users {
             a.repo.data.users = u;
+        }
+        if let Some(d) = debts {
+            a.repo.data.debts = d;
         }
         // Account preferences: a newer copy from another device wins.
         if let Some(p) = prefs {
@@ -712,14 +725,26 @@ async fn flush_prefs(server: &str, token: &str) -> bool {
     }
 }
 
-/// Refreshes the account list (names, colours, who has a password) without signing in.
+/// This device's account no longer exists on the server (all data was reset): forget it here.
+fn account_gone() {
+    sign_out();
+    spawn_local(load_users());
+}
+
+/// Refreshes the account list (names, colours, who has a password) without signing in. An empty
+/// server asks for setup: its first account and the reset password.
 pub async fn load_users() {
     for s in with(|a| a.saved.servers()) {
         if let Ok(v) = api_at(&s, "GET", "/api/users", None, None, 10_000).await {
             if let Ok(users) = serde_json::from_value::<Vec<User>>(v["users"].clone()) {
+                let setup = v["setup"].as_bool().unwrap_or(false);
                 with_mut(|a| {
                     a.repo.data.users = users;
                     set_people(&a.repo.data.users, &a.repo.data.prefs.nicknames);
+                    a.ui.setup_needed = setup;
+                    if setup && a.repo.data.me.is_none() && a.ui.account.as_ref().map_or(true, |f| !f.setup) {
+                        a.ui.account = Some(crate::features::setup_form());
+                    }
                 });
                 app::commit();
                 return;
@@ -729,8 +754,8 @@ pub async fn load_users() {
 }
 
 /// A new account: name, colour, accent and password. Signs this device in as that person.
-pub async fn create_account(name: String, color: String, accent: String, password: String) -> Result<(), String> {
-    let body = json!({"name": name, "color": color, "accent": accent, "password": password,
+pub async fn create_account(name: String, color: String, accent: String, password: String, reset_phrase: Option<String>) -> Result<(), String> {
+    let body = json!({"name": name, "color": color, "accent": accent, "password": password, "resetPhrase": reset_phrase,
                       "deviceId": with(|a| a.saved.device_id.clone()), "deviceName": device_name(), "platform": "web"});
     let mut last = "Can't reach the server right now. Try again in a moment.".to_string();
     for server in with(|a| a.saved.servers()) {
@@ -763,6 +788,69 @@ pub async fn create_account(name: String, color: String, accent: String, passwor
         }
     }
     Err(last)
+}
+
+/// The owner's reset password (shown in plain text: it's a confirmation, not a secret).
+pub async fn reset_phrase() -> Result<String, String> {
+    let servers = with(|a| a.saved.servers());
+    for s in servers {
+        let Some(t) = with(|a| a.saved.token(&s)) else { continue };
+        match api_at(&s, "GET", "/api/admin/reset-phrase", Some(&t), None, 10_000).await {
+            Ok(v) => return Ok(v["phrase"].as_str().unwrap_or("").to_string()),
+            Err(FetchError::Http(_, body)) => return Err(error_text(&body)),
+            Err(_) => {}
+        }
+    }
+    Err("Can't reach the server right now.".into())
+}
+
+fn error_text(body: &str) -> String {
+    serde_json::from_str::<Value>(body).ok().and_then(|v| v["error"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "The server said no. Try again.".into())
+}
+
+/// Deletes all data on every server (the owner only, with the reset password), then this device
+/// starts over at setup.
+pub async fn reset_all(phrase: String) -> Result<(), String> {
+    match call_any("/api/admin/reset", json!({"phrase": phrase})).await {
+        Ok(_) => {
+            sign_out();
+            with_mut(|a| a.ui.reset_text.clear());
+            spawn_local(load_users());
+            Ok(())
+        }
+        Err(FetchError::Http(_, body)) => Err(error_text(&body)),
+        Err(_) => Err("Can't reach the server right now. Nothing was deleted.".into()),
+    }
+}
+
+/// Removes read messages from the inbox for good (on every device and server).
+pub async fn dismiss_messages(ids: Vec<String>) {
+    with_mut(|a| a.repo.data.inbox.retain(|m| !ids.contains(&m.id)));
+    app::commit();
+    let _ = call_any("/api/inbox/dismiss", json!({"ids": ids})).await;
+}
+
+/// Adds or changes a debt. Returns the server's copy.
+pub async fn save_debt(debt: Value) -> Result<(), String> {
+    match call_any("/api/debts", json!({"debt": debt})).await {
+        Ok(v) => {
+            if let Ok(d) = serde_json::from_value::<crate::model::Debt>(v["debt"].clone()) {
+                with_mut(|a| {
+                    let list = &mut a.repo.data.debts;
+                    list.retain(|x| x.id != d.id);
+                    if d.deleted == 0 {
+                        list.insert(0, d);
+                    }
+                });
+                app::commit();
+            }
+            wake_up();
+            Ok(())
+        }
+        Err(FetchError::Http(_, body)) => Err(error_text(&body)),
+        Err(_) => Err("You're offline. Debts need a connection, so try again when you're back online.".into()),
+    }
 }
 
 /// Changes my name, colour or accent on the server.

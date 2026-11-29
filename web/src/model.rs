@@ -16,6 +16,43 @@ pub struct User {
     /// Accent (the small inner circle).
     pub accent: String,
     pub has_password: bool,
+    /// The server's main account: the only one that may reset all data (not shown anywhere).
+    pub owner: bool,
+}
+
+/// Money owed, as the server keeps it. `dir` is from the side of the person who added it (`by`):
+/// "owe" = they owe, "owed" = they are owed. `with` is the other account, or empty with `name` for
+/// someone without one.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Debt {
+    pub id: String,
+    pub by: String,
+    pub with: String,
+    pub name: String,
+    pub dir: String,
+    pub amount: f64,
+    pub note: String,
+    pub created: i64,
+    pub updated: i64,
+    pub paid: i64,
+    pub deleted: i64,
+}
+
+impl Debt {
+    /// From `me`'s side: true when I owe.
+    pub fn i_owe(&self, me: &str) -> bool {
+        (self.by == me) == (self.dir == "owe")
+    }
+
+    /// Who the other side is, from `me`'s side: (account, or None with a free-text name).
+    pub fn other(&self, me: &str) -> (Option<String>, String) {
+        if self.by == me {
+            if self.with.is_empty() { (None, self.name.clone()) } else { (Some(self.with.clone()), String::new()) }
+        } else {
+            (Some(self.by.clone()), String::new())
+        }
+    }
 }
 
 thread_local! {
@@ -158,7 +195,8 @@ impl BreakState {
 }
 
 pub mod work_time {
-    pub const MIN: i32 = 12 * 60;
+    /// 5:00 AM. Shifts run from 5 AM to 2 AM the next morning.
+    pub const MIN: i32 = 5 * 60;
     pub const MAX: i32 = 26 * 60;
     pub const STEP: i32 = 15;
     pub const DEFAULT_START: i32 = 16 * 60;
@@ -363,6 +401,8 @@ pub struct AppData {
     pub prefs_pending: bool,
     /// A break in progress on this device.
     pub break_state: Option<BreakState>,
+    /// Debts I'm in, as last received from the server.
+    pub debts: Vec<Debt>,
     /// Everyone's carpools, as last received from the server.
     pub carpools: Vec<Carpool>,
     /// This person's messages, newest first.
@@ -372,6 +412,13 @@ pub struct AppData {
 }
 
 impl AppData {
+    /// This device's account is the server's main account (may reset all data).
+    pub fn is_owner(&self) -> bool {
+        let Some(me) = self.me else { return false };
+        let id = me.id();
+        self.users.iter().any(|u| u.id == id && u.owner)
+    }
+
     pub fn plan(&self, d: Day) -> Option<DayPlan> {
         self.plans.get(&d.0).copied()
     }
