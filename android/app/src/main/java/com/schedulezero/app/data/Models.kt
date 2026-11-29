@@ -1,0 +1,223 @@
+package com.schedulezero.app.data
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.TemporalAdjusters
+
+/**
+ * Work times are stored as minutes after midnight of the *work day*.
+ * 720 = 12:00 PM, 1440 = 12:00 AM (next calendar day), 1560 = 2:00 AM (next calendar day).
+ * A shift that ends after midnight still belongs to the day it started on.
+ */
+object WorkTime {
+    const val MIN = 12 * 60
+    const val MAX = 26 * 60
+    const val STEP = 15
+    const val DEFAULT_START = 16 * 60
+    const val DEFAULT_LENGTH = 8 * 60
+
+    val options: List<Int> = (MIN..MAX step STEP).toList()
+
+    fun isNextDay(minutes: Int) = minutes >= 24 * 60
+}
+
+sealed interface DayPlan {
+    data class Work(val start: Int, val end: Int) : DayPlan {
+        val lengthMinutes: Int get() = end - start
+    }
+
+    data object Off : DayPlan
+}
+
+data class Settings(
+    val darkMode: Boolean = true,
+    val use24h: Boolean = false,
+    val defaultReminders: Boolean = false,
+    val reminderLeadMinutes: Int = 60,
+    val commuteMinutes: Int = 30,
+    val weeklyPrompt: Boolean = false,
+    /** Minutes after midnight on Sunday for the "enter your schedule" prompt. */
+    val weeklyPromptMinutes: Int = 10 * 60,
+    val hourlyRate: Double? = null,
+    /** Notify about carpool requests, offers and answers. */
+    val carpoolNotifications: Boolean = true,
+    /** Ask "carpool?" when someone starts or ends work at about the same time as you. */
+    val suggestCarpools: Boolean = true,
+    /** How close start/end times must be to count as a carpool match, in minutes (0 = same time). */
+    val carpoolWindow: Int = 0,
+    /** Shift reminders mention who you're riding with. */
+    val carpoolInReminders: Boolean = true,
+    /** App theme id (see ui/theme/Themes.kt). Empty = Midnight or Daylight from [darkMode]. Follows the account. */
+    val theme: String = "",
+    /** When the theme was last changed (server clock), for "most recent change wins". */
+    val themeUpdated: Long = 0,
+    /** Changed here but not sent to the server yet. */
+    val themePending: Boolean = false,
+) {
+    companion object {
+        const val LEAD_MIN = 15
+        const val LEAD_MAX = 180
+        const val LEAD_STEP = 15
+        val CARPOOL_WINDOWS = listOf(0, 15, 30, 60)
+    }
+}
+
+/** To work, or home from work. The two are independent carpools. */
+enum class Dir(val id: String, val words: String, val title: String) {
+    TO("to", "to work", "To work"),
+    FROM("from", "home from work", "Home from work");
+
+    companion object {
+        fun parse(s: String?): Dir? = entries.firstOrNull { it.id == s }
+    }
+}
+
+/** A ride request ("can someone drive me?") or offer ("I can drive you"), as the server keeps it. */
+data class Carpool(
+    val id: String,
+    val from: Person,
+    /** "request" or "offer" */
+    val kind: String,
+    val day: LocalDate,
+    val dir: Dir,
+    val to: List<Person>,
+    val note: String = "",
+    val created: Long = 0,
+    val cancelled: Long = 0,
+    /** person -> "yes" / "no" */
+    val answers: Map<Person, String> = emptyMap(),
+) {
+    val isRequest: Boolean get() = kind == "request"
+    fun involves(p: Person) = from == p || p in to
+
+    /** Who drives whom, for confirmed answers: (driver, rider). */
+    fun rides(): List<Pair<Person, Person>> =
+        if (cancelled > 0) emptyList()
+        else to.filter { answers[it] == "yes" }.map { if (isRequest) it to from else from to it }
+}
+
+/** One inbox message (carpool request, offer, answer or cancellation). */
+data class InboxMessage(
+    val id: String,
+    val from: Person?,
+    val kind: String,
+    val carpool: String,
+    val title: String,
+    val body: String,
+    val created: Long,
+    val read: Long,
+)
+
+data class AppData(
+    val plans: Map<LocalDate, DayPlan> = emptyMap(),
+    /** Per-day reminder choice. Missing = follow [Settings.defaultReminders]. */
+    val reminderOverrides: Map<LocalDate, Boolean> = emptyMap(),
+    val settings: Settings = Settings(),
+    /** Who this device is signed in as (null until chosen). */
+    val me: Person? = null,
+    /** Everyone else's schedules, as last received from the server. */
+    val others: Map<Person, Map<LocalDate, DayPlan>> = emptyMap(),
+    /** Everyone's carpools, as last received from the server. */
+    val carpools: List<Carpool> = emptyList(),
+    /** This person's messages, newest first. */
+    val inbox: List<InboxMessage> = emptyList(),
+    /** "Carpool?" suggestions this phone said "Not now" to ("<epochDay>:<to|from>"). */
+    val dismissedSuggestions: Set<String> = emptySet(),
+) {
+    /** Other people whose start (to work) or end (home) is within the carpool window of mine. */
+    fun carpoolMatches(date: LocalDate, dir: Dir): List<Person> {
+        val mine = workPlan(date) ?: return emptyList()
+        val myTime = if (dir == Dir.TO) mine.start else mine.end
+        return Person.entries.filter { p ->
+            if (p == me) return@filter false
+            val theirs = others[p]?.get(date) as? DayPlan.Work ?: return@filter false
+            kotlin.math.abs((if (dir == Dir.TO) theirs.start else theirs.end) - myTime) <= settings.carpoolWindow
+        }
+    }
+
+    /** Carpools on this day and direction that involve me, newest first. */
+    fun carpoolsFor(date: LocalDate, dir: Dir): List<Carpool> {
+        val me = me ?: return emptyList()
+        return carpools.filter { it.day == date && it.dir == dir && it.involves(me) }.sortedByDescending { it.created }
+    }
+
+    fun hasActiveCarpool(date: LocalDate, dir: Dir) = carpoolsFor(date, dir).any { it.cancelled == 0L }
+
+    /** "Samuel drives you", "You drive Autism", for confirmed carpools on this day/direction. */
+    fun rideSummary(date: LocalDate, dir: Dir): String? {
+        val me = me ?: return null
+        val parts = carpoolsFor(date, dir).flatMap { it.rides() }.mapNotNull { (driver, rider) ->
+            when (me) {
+                driver -> "You drive ${rider.displayName}"
+                rider -> "${driver.displayName} drives you"
+                else -> null
+            }
+        }.distinct()
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    fun carpoolsAwaitingMe(): Int {
+        val me = me ?: return 0
+        return carpools.count { it.cancelled == 0L && me in it.to && it.answers[me] == null }
+    }
+
+    val unreadCount: Int get() = inbox.count { it.read == 0L }
+
+    /** Other people working on [date], in fixed order. */
+    fun othersWorking(date: LocalDate): List<Person> =
+        Person.entries.filter { it != me && others[it]?.get(date) is DayPlan.Work }
+
+    fun planFor(person: Person, date: LocalDate): DayPlan? =
+        if (person == me) plans[date] else others[person]?.get(date)
+
+    fun reminderEnabled(date: LocalDate): Boolean =
+        reminderOverrides[date] ?: settings.defaultReminders
+
+    fun workPlan(date: LocalDate): DayPlan.Work? = plans[date] as? DayPlan.Work
+
+    fun shiftStart(date: LocalDate): LocalDateTime? =
+        workPlan(date)?.let { date.atStartOfDay().plusMinutes(it.start.toLong()) }
+
+    fun shiftEnd(date: LocalDate): LocalDateTime? =
+        workPlan(date)?.let { date.atStartOfDay().plusMinutes(it.end.toLong()) }
+
+    fun leaveTime(date: LocalDate): LocalDateTime? =
+        shiftStart(date)?.minusMinutes(settings.commuteMinutes.toLong())
+
+    fun homeTime(date: LocalDate): LocalDateTime? =
+        shiftEnd(date)?.plusMinutes(settings.commuteMinutes.toLong())
+
+    fun reminderTime(date: LocalDate): LocalDateTime? =
+        shiftStart(date)?.minusMinutes(settings.reminderLeadMinutes.toLong())
+
+    fun weekDays(weekStart: LocalDate): List<LocalDate> = (0L until 7L).map { weekStart.plusDays(it) }
+
+    fun hasAnyEntry(weekStart: LocalDate): Boolean = weekDays(weekStart).any { plans.containsKey(it) }
+
+    fun weekMinutes(weekStart: LocalDate): Int =
+        weekDays(weekStart).sumOf { workPlan(it)?.lengthMinutes ?: 0 }
+
+    fun weekShiftCount(weekStart: LocalDate): Int = weekDays(weekStart).count { workPlan(it) != null }
+
+    /**
+     * The work day that "now" belongs to. Right after midnight, if yesterday's shift is still
+     * running (or you're still driving home from it) it is still yesterday's work day.
+     */
+    fun activeWorkDate(now: LocalDateTime): LocalDate {
+        val today = now.toLocalDate()
+        val yesterday = today.minusDays(1)
+        val home = homeTime(yesterday)
+        return if (home != null && now.isBefore(home)) yesterday else today
+    }
+
+    /** Most frequently used shifts, for one-tap entry. */
+    fun recentShifts(limit: Int = 4): List<DayPlan.Work> =
+        plans.values.filterIsInstance<DayPlan.Work>()
+            .groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }
+            .take(limit).map { it.key }
+}
+
+/** Weeks run Monday through Sunday. */
+fun LocalDate.weekStart(): LocalDate = with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))

@@ -1,0 +1,18 @@
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.iml
+captures/
+# Web
+web/target/
+web/dist/
+# CI
+server-repo/
+shots/
+out/
+__pycache__/
+.DS_Store
