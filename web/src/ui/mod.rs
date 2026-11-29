@@ -3,6 +3,10 @@
 //! - desktop (900 px and wider): sidebar, multi-column pages, centred dialogs.
 
 pub mod account;
+pub mod clock;
+pub mod ocr;
+pub mod pay;
+pub mod people;
 pub mod screens;
 pub mod sheets;
 
@@ -43,6 +47,9 @@ pub fn icon(name: &str) -> String {
         "people" => "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z",
         "share" => "M12 2.5l-4.2 4.2 1.4 1.4L11 6.3V15h2V6.3l1.8 1.8 1.4-1.4L12 2.5zM5 10v10.5c0 .8.7 1.5 1.5 1.5h11c.8 0 1.5-.7 1.5-1.5V10h-4v2h2v8H7v-8h2v-2H5z",
         "add-box" => "M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-2 10h-4v4h-2v-4H7v-2h4V7h2v4h4v2z",
+        "pay" => "M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z",
+        "clock" => "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z",
+        "camera" => "M9 2 7.17 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3.17L15 2H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
         "car" => "M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM5 11l1.5-4.5h11L19 11H5z",
         "inbox" => "M19 3H4.99c-1.11 0-1.98.89-1.98 2L3 19c0 1.1.88 2 1.99 2H19c1.1 0 2-.9 2-2V5c0-1.11-.9-2-2-2zm0 12h-4c0 1.66-1.35 3-3 3s-3-1.34-3-3H4.99V5H19v10z",
         _ => "",
@@ -51,7 +58,17 @@ pub fn icon(name: &str) -> String {
 }
 
 pub fn dot(p: Person, size: u32) -> String {
-    format!(r#"<span class="dot" style="width:{size}px;height:{size}px;background:{}" title="{}"></span>"#, p.color(), p.name())
+    dot_colors(&p.color(), &p.accent(), size, &p.name())
+}
+
+/// A person's circle: their colour, with their accent as a smaller circle in the middle.
+pub fn dot_colors(color: &str, accent: &str, size: u32, title: &str) -> String {
+    format!(
+        r#"<span class="dot" style="width:{size}px;height:{size}px;background:{}" title="{}"><span style="background:{}"></span></span>"#,
+        esc(color),
+        esc(title),
+        esc(accent)
+    )
 }
 
 pub fn section(text: &str) -> String {
@@ -253,7 +270,10 @@ pub fn render_app() -> String {
 fn render(a: &App, now: LocalTime) -> String {
     let desktop = a.ui.desktop;
     let Some(me) = a.repo.data.me else {
-        return account::picker(desktop);
+        if let Some(f) = &a.ui.account {
+            return people::account_form(f, desktop, true);
+        }
+        return account::picker(a, desktop);
     };
     if let Auth::NeedsPassword { has_password } = a.status.auth {
         if !a.status.password_skipped {
@@ -265,8 +285,18 @@ fn render(a: &App, now: LocalTime) -> String {
         Route::Week(w) => screens::week(a, now, w),
         Route::Settings => screens::settings(a, now),
         Route::Inbox => screens::inbox(a),
+        Route::Pay => pay::screen(a, now),
     };
-    let overlays = sheets::overlays(a, now);
+    let mut overlays = sheets::overlays(a, now);
+    if let Some(o) = &a.ui.ocr {
+        overlays.push_str(&ocr::sheet(o, a));
+    }
+    if let Some(f) = &a.ui.account {
+        overlays.push_str(&people::account_overlay(f, desktop));
+    }
+    if let Some(c) = &a.ui.clock {
+        overlays.push_str(&clock::panel(c, a));
+    }
     if desktop {
         format!(r#"<div class="layout-d" data-key="d">{}<main class="d-main">{screen}</main></div>{overlays}"#, sidebar(a, now))
     } else {
@@ -285,13 +315,14 @@ fn sidebar(a: &App, now: LocalTime) -> String {
     format!(
         r#"<aside class="side"><div class="brand">Schedule<b>Zero</b></div>
 <div class="side-me">{}<div><div class="t-title">{}</div><div class="t-small dim">{}</div></div></div>
-<nav>{}{}{}{}</nav>
+<nav>{}{}{}{}{}</nav>
 <div class="side-foot"><button class="linkish {cls}" data-act="side" data-arg="settings">{text}</button><div class="t-small dim">{}</div></div></aside>"#,
         me.map(|p| dot(p, 28)).unwrap_or_default(),
         greeting(now),
         fmt::full_date(now.day()),
         item(route == Route::Home, "home", "Today", "home"),
         item(matches!(route, Route::Week(_)), "week", "Week", &format!("week:{}", this_week.0)),
+        item(route == Route::Pay, "pay", "Pay", "pay"),
         item(route == Route::Inbox, "inbox", &match a.repo.data.unread_count() { 0 => "Inbox".to_string(), n => format!("Inbox <span class=\"badge-count inline\">{n}</span>") }, "inbox"),
         item(route == Route::Settings, "settings", "Settings", "settings"),
         if a.status.connection == Connection::Online { "Live" } else { "" },
@@ -312,9 +343,10 @@ fn tab_bar(a: &App, now: LocalTime) -> String {
         )
     };
     format!(
-        r#"<nav class="tabbar">{}{}{}{}</nav>"#,
+        r#"<nav class="tabbar">{}{}{}{}{}</nav>"#,
         tab(route == Route::Home, "home", "Today", "home", 0),
         tab(matches!(route, Route::Week(_)), "week", "Week", &format!("week:{}", week.0), 0),
+        tab(route == Route::Pay, "pay", "Pay", "pay", 0),
         tab(route == Route::Inbox, "inbox", "Inbox", "inbox", unread),
         tab(route == Route::Settings, "settings", "Settings", "settings", 0)
     )

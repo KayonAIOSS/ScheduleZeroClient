@@ -64,7 +64,14 @@ fn go_back() {
 pub fn history_back() {
     let closed_overlay = with_mut(|a| {
         a.ui.menu_open = false;
-        if a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some() {
+        if a.ui.clock.is_some() {
+            a.ui.clock = None;
+            true
+        } else if a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some()
+            || a.ui.ocr.is_some() || (a.ui.account.is_some() && a.repo.data.me.is_some())
+        {
+            a.ui.ocr = None;
+            a.ui.account = None;
             a.ui.editor = None;
             a.ui.comparing = None;
             a.ui.confirm = None;
@@ -88,6 +95,18 @@ pub fn history_back() {
 
 fn close_overlay() {
     with_mut(|a| {
+        if a.ui.clock.is_some() {
+            a.ui.clock = None;
+            return;
+        }
+        if a.ui.account.is_some() && a.repo.data.me.is_some() {
+            a.ui.account = None;
+            return;
+        }
+        if a.ui.ocr.is_some() {
+            a.ui.ocr = None;
+            return;
+        }
         if let Some(ed) = a.ui.editor.as_mut() {
             if ed.picking.is_some() {
                 ed.picking = None;
@@ -204,7 +223,7 @@ pub fn click(act: &str, arg: &str) {
                 _ => EditMode::Work,
             }
         }),
-        "ed-pick" => editor(|ed| ed.picking = Some(if arg == "end" { Pick::End } else { Pick::Start })),
+        "ed-pick" => crate::features::open_clock(if arg == "end" { app::ClockTarget::EditorEnd } else { app::ClockTarget::EditorStart }),
         "ed-slot" => {
             if let Ok(m) = arg.parse::<i32>() {
                 editor(|ed| {
@@ -272,7 +291,6 @@ pub fn click(act: &str, arg: &str) {
 
         // ---- settings ----
         "s-dark" => setting(|s| s.dark_mode = !s.dark_mode),
-        "theme" => sync::set_theme(arg),
         "s-24h" => setting(|s| s.use24h = !s.use24h),
         "s-defrem" => {
             let turning_on = with(|a| !a.repo.data.settings.default_reminders);
@@ -372,8 +390,11 @@ pub fn click(act: &str, arg: &str) {
             sync::set_secondary(&text);
         }
         "backup-clear" => sync::set_secondary(""),
+        "weekly-time" => crate::features::open_clock(app::ClockTarget::WeeklyPrompt),
         "backup-default" => sync::set_secondary(sync::DEFAULT_SECONDARY),
-        _ => {}
+        other => {
+            crate::features::click(other, arg);
+        }
     }
 }
 
@@ -448,17 +469,17 @@ pub fn input(name: &str, value: &str) -> bool {
         "cp-note" => carpool::set_note(value),
         "backup" => with_mut(|a| a.ui.backup_text = value.to_string()),
         "rate" => {
-            let clean: String = value.chars().filter(|c| c.is_ascii_digit() || *c == '.').take(8).collect();
-            let rate = clean.parse::<f64>().ok().filter(|v| *v > 0.0);
-            with_mut(|a| {
-                a.ui.rate_text = clean;
-                a.repo.update_settings(|s| s.hourly_rate = rate);
-            });
-            commit();
+            let (clean, rate) = crate::features::parse_rate(value);
+            with_mut(|a| a.ui.rate_text = clean);
+            if with(|a| a.repo.data.prefs.hourly_rate != rate) {
+                sync::update_prefs(|p| p.hourly_rate = rate);
+            }
         }
-        _ => return false,
+        other => return crate::features::input(other, value).unwrap_or(false),
     }
     true
 }
 
-pub fn change(_name: &str, _value: &str, _checked: bool) {}
+pub fn change(name: &str, value: &str, _checked: bool) {
+    crate::features::change(name, value);
+}

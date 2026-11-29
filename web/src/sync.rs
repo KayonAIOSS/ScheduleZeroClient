@@ -10,7 +10,7 @@
 
 use crate::app::{self, with, with_mut};
 use crate::browser::{self, fetch_json, now_ms, storage_get, storage_set, FetchError};
-use crate::model::{Carpool, DayPlan, InboxMessage, Person};
+use crate::model::{set_people, Carpool, DayPlan, InboxMessage, Person, Prefs, User};
 use crate::store::{Repo, SyncedDay};
 use crate::time::Day;
 use serde::{Deserialize, Serialize};
@@ -252,7 +252,7 @@ pub fn main_token() -> Option<String> {
 }
 
 async fn auth_status(server: &str, p: Person) -> Result<bool, FetchError> {
-    let v = api_at(server, "GET", &format!("/api/auth/status?person={}", p.id()), None, None, 10_000).await?;
+    let v = api_at(server, "GET", &format!("/api/auth/status?person={}", js_sys::encode_uri_component(&p.id())), None, None, 10_000).await?;
     Ok(v["hasPassword"].as_bool().unwrap_or(false))
 }
 
@@ -277,16 +277,16 @@ fn day_json(day: &SyncedDay) -> Value {
 
 pub fn parse_people(v: &Value) -> BTreeMap<Person, BTreeMap<i32, SyncedDay>> {
     let mut out = BTreeMap::new();
-    for p in Person::ALL {
+    for (id, days_v) in v.as_object().into_iter().flatten() {
         let mut days = BTreeMap::new();
-        if let Some(obj) = v[p.id()].as_object() {
+        if let Some(obj) = days_v.as_object() {
             for (k, dv) in obj {
                 if let (Some(d), Some(s)) = (Day::parse_iso(k), parse_day(dv)) {
                     days.insert(d.0, s);
                 }
             }
         }
-        out.insert(p, days);
+        out.insert(Person::of(id), days);
     }
     out
 }
@@ -614,20 +614,22 @@ fn apply_state(server: &str, v: &Value) {
     let carpools: Option<Vec<Carpool>> = (!unchanged).then(|| serde_json::from_value(v["carpools"].clone()).ok()).flatten();
     let inbox: Option<Vec<InboxMessage>> = (!unchanged).then(|| serde_json::from_value(v["inbox"].clone()).ok()).flatten();
     let before: Vec<String> = with(|a| a.repo.data.inbox.iter().map(|m| m.id.clone()).collect());
-    let theme = v["prefs"]["theme"].as_str().map(str::to_string);
-    let theme_updated = v["prefs"]["updated"].as_i64().unwrap_or(0);
+    let prefs: Option<Prefs> = (!unchanged).then(|| serde_json::from_value(v["prefs"].clone()).ok()).flatten();
+    let users: Option<Vec<User>> = (!unchanged).then(|| serde_json::from_value(v["users"].clone()).ok()).flatten();
     with_mut(|a| {
+        if let Some(u) = users {
+            a.repo.data.users = u;
+        }
+        // Account preferences: a newer copy from another device wins.
+        if let Some(p) = prefs {
+            if p.updated > a.repo.data.prefs.updated {
+                a.repo.data.prefs = p;
+                a.repo.data.prefs_pending = false;
+            }
+        }
+        set_people(&a.repo.data.users, &a.repo.data.prefs.nicknames);
         if let Some(p) = &people {
             a.repo.apply_server(p);
-        }
-        // The account's theme: a newer one from another device wins.
-        if let Some(t) = theme {
-            let s = &mut a.repo.data.settings;
-            if theme_updated > s.theme_updated {
-                s.theme = t;
-                s.theme_updated = theme_updated;
-                s.theme_pending = false;
-            }
         }
         a.repo.apply_server_extras(carpools, inbox);
         a.saved.revs.insert(server.to_string(), rev);
@@ -654,14 +656,15 @@ fn apply_state(server: &str, v: &Value) {
     }
 }
 
-/// Picks a theme: here at once, on the account (server) now or on the next sync.
-pub fn set_theme(id: &str) {
-    let id = id.to_string();
+/// Changes account preferences (theme, nicknames, pay rate, clock style...): here at once, on the
+/// account (server) now or on the next sync. The most recent change wins.
+pub fn update_prefs(f: impl FnOnce(&mut Prefs)) {
     with_mut(|a| {
-        let s = &mut a.repo.data.settings;
-        s.theme = id;
-        s.theme_updated = edit_time();
-        s.theme_pending = true;
+        let p = &mut a.repo.data.prefs;
+        f(p);
+        p.updated = edit_time();
+        a.repo.data.prefs_pending = true;
+        set_people(&a.repo.data.users, &a.repo.data.prefs.nicknames);
     });
     app::commit();
     spawn_local(async {
@@ -675,24 +678,94 @@ pub fn set_theme(id: &str) {
 }
 
 async fn flush_prefs(server: &str, token: &str) -> bool {
-    let (pending, theme, updated) = with(|a| {
-        let s = &a.repo.data.settings;
-        (s.theme_pending, s.theme.clone(), s.theme_updated)
-    });
+    let (pending, prefs) = with(|a| (a.repo.data.prefs_pending, a.repo.data.prefs.clone()));
     if !pending {
         return true;
     }
-    match api_at(server, "POST", "/api/prefs", Some(token), Some(json!({"theme": theme, "updated": updated})), 15_000).await {
+    let body = serde_json::to_value(&prefs).unwrap_or(Value::Null);
+    match api_at(server, "POST", "/api/prefs", Some(token), Some(body), 15_000).await {
         Ok(_) => {
             with_mut(|a| {
-                if a.repo.data.settings.theme_updated == updated {
-                    a.repo.data.settings.theme_pending = false;
+                if a.repo.data.prefs.updated == prefs.updated {
+                    a.repo.data.prefs_pending = false;
                 }
             });
             app::commit();
             true
         }
         Err(_) => false,
+    }
+}
+
+/// Refreshes the account list (names, colours, who has a password) without signing in.
+pub async fn load_users() {
+    for s in with(|a| a.saved.servers()) {
+        if let Ok(v) = api_at(&s, "GET", "/api/users", None, None, 10_000).await {
+            if let Ok(users) = serde_json::from_value::<Vec<User>>(v["users"].clone()) {
+                with_mut(|a| {
+                    a.repo.data.users = users;
+                    set_people(&a.repo.data.users, &a.repo.data.prefs.nicknames);
+                });
+                app::commit();
+                return;
+            }
+        }
+    }
+}
+
+/// A new account: name, colour, accent and password. Signs this device in as that person.
+pub async fn create_account(name: String, color: String, accent: String, password: String) -> Result<(), String> {
+    let body = json!({"name": name, "color": color, "accent": accent, "password": password,
+                      "deviceId": with(|a| a.saved.device_id.clone()), "deviceName": device_name(), "platform": "web"});
+    let mut last = "Can't reach the server right now. Try again in a moment.".to_string();
+    for server in with(|a| a.saved.servers()) {
+        match api_at(&server, "POST", "/api/users/create", None, Some(body.clone()), 20_000).await {
+            Ok(v) => {
+                let (Some(id), Some(token)) = (v["id"].as_str(), v["token"].as_str()) else { continue };
+                let users: Vec<User> = serde_json::from_value(v["users"].clone()).unwrap_or_default();
+                let me = Person::of(id);
+                with_mut(|a| {
+                    a.repo.data.users = users;
+                    set_people(&a.repo.data.users, &a.repo.data.prefs.nicknames);
+                    a.saved.tokens.clear();
+                    a.saved.revs.clear();
+                    a.saved.tokens.insert(server.clone(), token.to_string());
+                    a.saved.save();
+                    a.repo.set_me(me, edit_time());
+                    a.status.auth = Auth::SignedIn;
+                    a.status.password_skipped = false;
+                });
+                app::commit();
+                crate::push::on_signed_in();
+                restart();
+                return Ok(());
+            }
+            Err(FetchError::Http(_, body)) => {
+                return Err(serde_json::from_str::<Value>(&body).ok().and_then(|v| v["error"].as_str().map(str::to_string))
+                    .unwrap_or_else(|| "The server said no. Try again.".into()));
+            }
+            Err(_) => last = "Can't reach the server right now. Try again in a moment.".into(),
+        }
+    }
+    Err(last)
+}
+
+/// Changes my name, colour or accent on the server.
+pub async fn update_profile(fields: Value) -> Result<(), String> {
+    match call_any("/api/users/update", fields).await {
+        Ok(v) => {
+            if let Ok(users) = serde_json::from_value::<Vec<User>>(v["users"].clone()) {
+                with_mut(|a| {
+                    a.repo.data.users = users;
+                    set_people(&a.repo.data.users, &a.repo.data.prefs.nicknames);
+                });
+                app::commit();
+            }
+            Ok(())
+        }
+        Err(FetchError::Http(_, body)) => Err(serde_json::from_str::<Value>(&body).ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string)).unwrap_or_else(|| "The server said no.".into())),
+        Err(_) => Err("You're offline. Try again when you're connected.".into()),
     }
 }
 

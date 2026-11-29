@@ -394,3 +394,131 @@ input[type="range"].slider::-webkit-slider-thumb {
 .layout-m .topbar { padding-top: calc(env(safe-area-inset-top) + 10px); }
 /* Sheets clear the home indicator */
 .as-sheet .sheet { padding-bottom: calc(env(safe-area-inset-bottom) + 20px); }
+
+/* ======================================================================================
+   People: double circle (colour + accent), colour pickers
+   ====================================================================================== */
+.dot { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; box-shadow: 0 0 0 1px rgba(127,127,127,.25); }
+.dot > span { width: 44%; height: 44%; border-radius: 50%; display: block; }
+.choice { max-width: 150px; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); gap: 8px; }
+.swatch-btn { aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--outline-v); }
+.swatch-btn.on { outline: 3px solid var(--primary); outline-offset: 2px; }
+input[type="range"].slider.hue::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 4px;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.gate-card.wide { max-width: 520px; align-items: stretch; }
+.center-col { display: flex; flex-direction: column; align-items: center; }
+.note-bar { width: 100%; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error); font-weight: 600; font-size: 14px; text-align: center; }
+.list-row.bare { padding: 4px 0; }
+.btn.small { min-height: 34px; padding: 0 10px; font-size: 13px; }
+.btn.small .ic { width: 18px; height: 18px; }
+
+/* ======================================================================================
+   Clock panel
+   ====================================================================================== */
+.clock-sheet { max-width: 360px !important; }
+.readout { display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: 14px; font-size: 44px; font-weight: 600; }
+.readout > button { padding: 2px 10px; border-radius: 12px; color: var(--on-surface-v); }
+.readout > button.on { background: var(--primary-c); color: var(--on-primary-c); }
+.ampm { display: flex; flex-direction: column; gap: 4px; margin-left: 10px; }
+.ampm button { font-size: 14px; font-weight: 700; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--outline); color: var(--on-surface-v); }
+.ampm button.on { background: var(--primary-c); color: var(--on-primary-c); border-color: transparent; }
+.clock-face { margin-top: 14px; display: flex; justify-content: center; }
+.dial { position: relative; width: 260px; height: 260px; border-radius: 50%; background: var(--sc-highest); }
+.dial-center { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--primary); }
+.dial-hand { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.dial-hand line { stroke: var(--primary); stroke-width: 1.2; }
+.dial-hand circle { fill: var(--primary); opacity: .35; }
+.dial-num { position: absolute; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; font-size: 15px; font-weight: 600; z-index: 1; }
+.dial-num.inner { width: 32px; height: 32px; margin: -16px 0 0 -16px; font-size: 13px; color: var(--on-surface-v); }
+.dial-num.on { background: var(--primary); color: var(--on-primary); }
+.dial-num:disabled { opacity: .25; }
+.wheels { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 220px; }
+.wheel-band { position: absolute; left: 0; right: 0; top: 50%; height: 40px; margin-top: -20px; border-radius: 10px; background: var(--sc-highest); pointer-events: none; }
+.wheel { position: relative; height: 220px; width: 70px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+.wheel::-webkit-scrollbar { display: none; }
+.wheel-pad { height: 90px; }
+.wheel-item { display: block; width: 100%; height: 40px; scroll-snap-align: center; font-size: 22px; font-weight: 500; color: var(--on-surface-v); }
+.wheel-item.on { color: var(--on-surface); font-weight: 700; }
+.wheel-item:disabled { opacity: .25; }
+.wheel-colon { font-size: 24px; font-weight: 700; z-index: 1; }
+.clock-style { display: flex; align-items: center; justify-content: center; gap: 10px; }
+
+/* ======================================================================================
+   Break timer
+   ====================================================================================== */
+.break-btn { width: 100%; }
+.break-card { padding: 16px; border-width: 2px; transition: background .3s, border-color .3s; }
+.break-clock { font-size: 48px; line-height: 56px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -1px; }
+.break-card.green { border-color: #2E9E4F; background: color-mix(in srgb, #2E9E4F 16%, var(--sc)); }
+.break-card.green .progress div { background: #2E9E4F; }
+.break-card.yellow { border-color: #E0A800; background: color-mix(in srgb, #E0A800 20%, var(--sc)); }
+.break-card.yellow .progress div { background: #E0A800; }
+.break-card.red { border-color: #E53935; background: color-mix(in srgb, #E53935 22%, var(--sc)); }
+.break-card.red .progress div { background: #E53935; }
+.break-card.red .t-title { color: #E53935; }
+
+/* ======================================================================================
+   Pay
+   ====================================================================================== */
+.pay-now { padding: 16px; }
+.pay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pay-big { font-size: 30px; line-height: 38px; font-weight: 700; }
+.pay-col { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+
+/* ======================================================================================
+   Schedule photo import, theme picker
+   ====================================================================================== */
+.ocr-list { display: flex; flex-direction: column; gap: 10px; max-height: 55vh; overflow-y: auto; }
+.ocr-row { padding: 12px; border-radius: 14px; background: var(--sc-high); }
+.ocr-row.skipped { opacity: .5; }
+.check { width: 26px; height: 26px; border-radius: 8px; border: 2px solid var(--outline); flex: none; }
+.check.on { background: var(--primary); border-color: var(--primary); box-shadow: inset 0 0 0 4px var(--sc-high); }
+.segmented.small .seg { min-height: 30px; font-size: 13px; }
+.styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.style-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--outline-v); }
+.style-chip.on { border: 2px solid var(--primary); }
+
+/* ======================================================================================
+   Styles. Material You is the base look above; these change shapes and surfaces.
+   ====================================================================================== */
+/* iOS: rounded rectangles, grouped lists, SF text, less pill-shaped buttons */
+html[data-style="ios"] body { font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; }
+html[data-style="ios"] .card { border-radius: 12px; border-color: transparent; }
+html[data-style="ios"] .hero { border-radius: 16px; }
+html[data-style="ios"] .btn { border-radius: 10px; }
+html[data-style="ios"] .btn.icon { border-radius: 50%; }
+html[data-style="ios"] .badge { border-radius: 10px; }
+html[data-style="ios"] .section { color: var(--on-surface-v); letter-spacing: .2px; text-transform: none; font-size: 13px; }
+html[data-style="ios"] .divider { margin-left: 16px; }
+
+/* Liquid Glass: see-through frosted panels over a soft glow of the accent */
+html[data-style="glass"] body {
+  background: radial-gradient(60% 50% at 15% 10%, color-mix(in srgb, var(--primary) 35%, transparent), transparent),
+              radial-gradient(50% 45% at 90% 35%, color-mix(in srgb, var(--secondary) 28%, transparent), transparent),
+              radial-gradient(60% 50% at 40% 100%, color-mix(in srgb, var(--primary) 22%, transparent), transparent), var(--bg);
+  background-attachment: fixed;
+}
+html[data-style="glass"] .card, html[data-style="glass"] .tabbar, html[data-style="glass"] .side, html[data-style="glass"] .sheet {
+  background: color-mix(in srgb, var(--sc) 55%, transparent) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.8); backdrop-filter: blur(22px) saturate(1.8);
+  border: 1px solid color-mix(in srgb, #FFFFFF 22%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #FFFFFF 30%, transparent), 0 8px 30px rgba(0,0,0,.18);
+}
+html[data-style="glass"] .card { border-radius: 26px; }
+html[data-style="glass"] .btn.filled { box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 4px 14px color-mix(in srgb, var(--primary) 40%, transparent); }
+html[data-style="glass"] .topbar { background: transparent; }
+
+/* Windows: crisp lines, small radii, Segoe UI, accent underline on the selected tab */
+html[data-style="fluent"] body { font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+html[data-style="fluent"] .card { border-radius: 8px; }
+html[data-style="fluent"] .hero { border-radius: 8px; }
+html[data-style="fluent"] .btn { border-radius: 4px; min-height: 36px; }
+html[data-style="fluent"] .btn.icon { border-radius: 4px; }
+html[data-style="fluent"] .badge, html[data-style="fluent"] .tile, html[data-style="fluent"] .pill { border-radius: 4px; }
+html[data-style="fluent"] .seg, html[data-style="fluent"] .segmented { border-radius: 4px; }
+html[data-style="fluent"] .tab.on { box-shadow: inset 0 -3px 0 var(--primary); }
+html[data-style="fluent"] .section { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; }

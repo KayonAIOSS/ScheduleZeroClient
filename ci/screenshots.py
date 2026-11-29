@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """End-to-end check + screenshots, run by CI.
 
-Starts the real server with the built web app, seeds Samuel's and Autism's weeks through the API,
-then drives the app like a person would: pick Kawaii's dot, sign in, look around, edit a day.
-iPhone layout in WebKit (Safari's engine) and desktop layout in Chromium, dark and light.
-Fails if the page throws an error. Usage: screenshots.py <dist-dir> <out-dir>
+Starts the real server (from the server repo) with the built web app, creates three accounts and
+their weeks through the API, then drives the app like a person would: pick an account, sign in,
+take a break, edit a day with the clock panel, carpool, inbox, pay, themes, and create a new
+account from the app. iPhone layout in WebKit (Safari's engine) and desktop layout in Chromium.
+Fails if the page throws an error or a change doesn't reach the server.
+Usage: screenshots.py <dist-dir> <out-dir>
 """
 
 import json
@@ -23,7 +25,9 @@ DIST, OUT = sys.argv[1], sys.argv[2]
 PORT = 8799
 BASE = f"http://127.0.0.1:{PORT}"
 TZ = "America/Chicago"
+PW = "ci-pass"
 os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
+IDS = {}  # name -> account id
 
 
 def api(method, path, body=None, token=None):
@@ -31,32 +35,62 @@ def api(method, path, body=None, token=None):
     if token:
         headers["Authorization"] = "Bearer " + token
     data = json.dumps(body).encode() if body is not None else None
-    with urllib.request.urlopen(urllib.request.Request(BASE + path, data=data, method=method, headers=headers), timeout=10) as r:
+    with urllib.request.urlopen(urllib.request.Request(BASE + path, data=data, method=method, headers=headers), timeout=30) as r:
         return json.loads(r.read())
+
+
+def login(name):
+    return api("POST", "/api/auth/login", {"person": IDS[name], "password": PW, "deviceId": "ci-" + name})["token"]
+
+
+def state(name):
+    return api("GET", "/api/state?since=-1&wait=0", token=login(name))
 
 
 def seed(today: date):
     monday = today - timedelta(days=today.weekday())
     w = lambda s, e: {"type": "work", "start": s, "end": e, "updated": 1}
     off = {"type": "off", "updated": 1}
-    weeks = {
-        "samuel": {0: w(900, 1380), 2: w(1020, 1440), 4: off, "today": w(960, 1500)},
-        "autism": {0: w(960, 1440), 3: w(1080, 1560), "today": w(840, 1320)},
-        "kawaii": {0: w(960, 1440), 1: off, 2: w(1020, 1530), 3: w(960, 1440), 4: w(1080, 1560), 5: off, "today": w(960, 1470)},
-    }
-    for person, days in weeks.items():
-        token = api("POST", "/api/auth/setup", {"person": person, "password": "ci-pass", "deviceId": "ci-seed"})["token"]
-        payload = {}
-        for k, v in days.items():
-            d = today if k == "today" else monday + timedelta(days=k)
-            payload[d.isoformat()] = v
-        api("POST", "/api/schedule", {"days": payload}, token)
+    people = [
+        ("Ann", "#FF3D3D", "#000000", {0: w(900, 1380), 2: w(1020, 1440), 4: off, "today": w(960, 1500)}),
+        ("Ben", "#3D8BFF", "#3D8BFF", {0: w(960, 1440), 3: w(1080, 1560), "today": w(840, 1320)}),
+        ("Cat", "#9C4DFF", "#FFFFFF", {0: w(960, 1440), 1: off, 2: w(1020, 1530), 3: w(960, 1440), 4: w(1080, 1560), 5: off, "today": w(960, 1470)}),
+    ]
+    for name, color, accent, days in people:
+        r = api("POST", "/api/users/create", {"name": name, "color": color, "accent": accent, "password": PW})
+        IDS[name] = r["id"]
+        payload = {(today if k == "today" else monday + timedelta(days=k)).isoformat(): v for k, v in days.items()}
+        api("POST", "/api/schedule", {"days": payload}, r["token"])
+    # Earlier weeks, for the Pay tab.
+    for i in (1, 2):
+        mon = monday - timedelta(days=7 * i)
+        api("POST", "/api/schedule", {"days": {(mon + timedelta(days=k)).isoformat(): w(960, 1440) for k in range(4)}}, login("Cat"))
+
+
+def schedule_png(path, monday: date):
+    """A clean printed-schedule image for the photo import."""
+    from PIL import Image, ImageDraw, ImageFont
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 34)
+    except OSError:
+        font = ImageFont.load_default()
+    img = Image.new("RGB", (1900, 420), "white")
+    g = ImageDraw.Draw(img)
+    xs = [40] + [330 + i * 220 for i in range(7)]
+    rows = [["Name"] + [f"{(monday + timedelta(days=i)).month}/{(monday + timedelta(days=i)).day}" for i in range(7)],
+            ["Smith, Joe", "OFF", "4p-12a", "OFF", "5p-1a", "4p-12a", "OFF", "OFF"],
+            ["Doe, Cat", "4p-12a", "OFF", "5p-1a", "12p-8p", "OFF", "6p-2a", "OFF"]]
+    for r, row in enumerate(rows):
+        for x, text in zip(xs, row):
+            g.text((x, 60 + r * 110), text, fill="black", font=font)
+    img.save(path)
 
 
 def main():
     data_dir = tempfile.mkdtemp()
     server = subprocess.Popen(
-        [sys.executable, os.environ.get("SZ_SERVER_FILE", "server-repo/server/schedulezero_server.py"), "--port", str(PORT), "--data", data_dir, "--web", DIST, "--base", "/ScheduleZero"],
+        [sys.executable, os.environ.get("SZ_SERVER_FILE", "server-repo/server/schedulezero_server.py"), "--port", str(PORT),
+         "--data", data_dir, "--web", DIST, "--base", "/ScheduleZero"],
         stdout=open(os.path.join(OUT, "logs", "server.log"), "w"), stderr=subprocess.STDOUT,
     )
     try:
@@ -66,7 +100,8 @@ def main():
                 break
             except Exception:
                 time.sleep(0.2)
-        now = datetime.now(ZoneInfo(TZ)).replace(hour=14, minute=5, second=0, microsecond=0)
+        # 5:05 PM: Cat is at work (4:00 PM - 12:30 AM), so the break button shows.
+        now = datetime.now(ZoneInfo(TZ)).replace(hour=17, minute=5, second=0, microsecond=0)
         seed(now.date())
         errors = []
         with sync_playwright() as p:
@@ -83,9 +118,16 @@ def main():
                 log = open(os.path.join(OUT, "logs", f"console-{name}.txt"), "w")
                 page.on("console", lambda m, log=log: log.write(f"[{m.type}] {m.text}\n"))
                 page.on("pageerror", lambda e, name=name: errors.append(f"{name}: {e}"))
-                run_flow(page, name)
+                run_flow(page, name, now)
                 log.close()
                 browser.close()
+            # A brand-new account, created from the app (iPhone).
+            browser = p.webkit.launch()
+            ctx = browser.new_context(timezone_id=TZ, locale="en-US", **dict(iphone))
+            page = ctx.new_page()
+            page.on("pageerror", lambda e: errors.append(f"create: {e}"))
+            create_account_flow(page)
+            browser.close()
         if errors:
             print("PAGE ERRORS:\n" + "\n".join(errors))
             sys.exit(1)
@@ -100,100 +142,153 @@ def shot(page, name):
     print("saved", name)
 
 
-def run_flow(page, n):
+def side(page, arg):
+    page.click(f"[data-act=side][data-arg{'^' if arg.endswith(':') else ''}='{arg}']")
+    page.wait_for_timeout(300)
+
+
+def run_flow(page, n, now):
     page.goto(BASE + "/ScheduleZero/")
     page.wait_for_selector("[data-act=pick]", timeout=20000)
     shot(page, f"{n}-01-picker")
-    page.click("[data-act=pick][data-arg=kawaii]")
+    page.click(f"[data-act=pick][data-arg={IDS['Cat']}]")
     page.wait_for_selector("#pw", timeout=15000)
-    shot(page, f"{n}-02-password")
     page.fill("#pw", "wrong-pass")
     page.click("[data-act=pw-submit]")
     page.wait_for_selector(".error", timeout=15000)
-    page.fill("#pw", "ci-pass")
+    page.fill("#pw", PW)
     page.click("[data-act=pw-submit]")
     page.wait_for_selector(".hero", timeout=15000)
-    page.wait_for_timeout(1500)  # first sync round
-    shot(page, f"{n}-03-home")
-    if n == "iphone":
-        page.evaluate("window.scrollBy(0, 700)")
-        shot(page, f"{n}-04-home-scrolled")
-        page.evaluate("window.scrollBy(0, -2000)")
-    # Carpool: Samuel starts at the same time today, so the hero's car button is highlighted.
+    page.wait_for_timeout(1500)
+    shot(page, f"{n}-02-home")
+
+    # Break: the clock opens at the current time; starting it shows the green timer.
+    page.click("[data-act=break-start]")
+    page.wait_for_selector(".clock-sheet", timeout=5000)
+    shot(page, f"{n}-03-break-clock")
+    page.click("[data-act=clk-ok]")
+    page.wait_for_selector(".break-card.green", timeout=5000)
+    shot(page, f"{n}-04-break-timer")
+    page.click("[data-act=break-end]")
+
+    # Carpool: Ann starts at the same time today.
     page.click(".hero [data-act=carpool]")
     page.wait_for_selector(".cp-dir.match", timeout=5000)
-    shot(page, f"{n}-04b-carpool-sheet")
     page.click("[data-act=cp-compose][data-arg='to:request']")
     page.fill("#cp-note", "ci " + n)
-    shot(page, f"{n}-04c-carpool-compose")
     page.click("[data-act=cp-send]")
     page.wait_for_selector(".cp-card", timeout=10000)
-    samuel = api("POST", "/api/auth/login", {"person": "samuel", "password": "ci-pass", "deviceId": "ci-samuel"})["token"]
-    st = api("GET", "/api/state?since=-1&wait=0", token=samuel)
-    mine = [m for m in st["inbox"] if m["title"] == "Kawaii asks for a ride to work" and ("ci " + n) in m["body"]]
+    ann = login("Ann")
+    st = api("GET", "/api/state?since=-1&wait=0", token=ann)
+    mine = [m for m in st["inbox"] if m["title"] == "Cat asks for a ride to work" and ("ci " + n) in m["body"]]
     if not mine:
-        raise SystemExit(f"{n}: Samuel never got the carpool request: {st['inbox']}")
-    api("POST", "/ScheduleZero/api/carpool", {"action": "respond", "id": mine[0]["carpool"], "answer": "yes"}, samuel)
-    page.wait_for_selector(".status.yes", timeout=40000)  # live update, no reload
-    shot(page, f"{n}-04d-carpool-confirmed")
+        raise SystemExit(f"{n}: Ann never got the carpool request: {st['inbox']}")
+    api("POST", "/ScheduleZero/api/carpool", {"action": "respond", "id": mine[0]["carpool"], "answer": "yes"}, ann)
+    page.wait_for_selector(".status.yes", timeout=40000)
+    shot(page, f"{n}-05-carpool")
     page.keyboard.press("Escape")
-    page.click("[data-act=side][data-arg=inbox]")
+    side(page, "inbox")
     page.wait_for_selector(".msg.unread", timeout=10000)
-    shot(page, f"{n}-04e-inbox")
     page.click(".msg.unread [data-act=inbox-read]")
     page.wait_for_timeout(800)
-    st = api("GET", "/api/state?since=-1&wait=0", token=api("POST", "/api/auth/login", {"person": "kawaii", "password": "ci-pass", "deviceId": "ci-k"})["token"])
-    if any(m["read"] == 0 and m["title"] == "Samuel will drive you to work" for m in st["inbox"]):
+    if any(m["read"] == 0 and m["title"] == "Ann will drive you to work" for m in state("Cat")["inbox"]):
         raise SystemExit(f"{n}: mark as read didn't reach the server")
-    print(n, "carpool request, answer and mark-as-read all synced")
-    page.click("[data-act=side][data-arg=home]")
-    page.wait_for_selector(".hero", timeout=5000)
-    page.click(".hero [data-act=compare]") if page.locator(".hero [data-act=compare]").count() else None
-    shot(page, f"{n}-05-compare")
-    page.keyboard.press("Escape")
-    page.click("[data-act=side][data-arg^='week:']")
-    page.wait_for_timeout(300)
-    shot(page, f"{n}-06-week")
-    if n == "iphone":
-        page.click("[data-act=menu]")
-        shot(page, f"{n}-07-week-menu")
-        page.click(".menu-scrim")
+    print(n, "carpool request, answer and mark-as-read synced")
+
+    # Week + day editor with the clock panel: Tuesday becomes 5:30 PM - 12:00 AM.
+    side(page, "week:")
     page.locator(".day-card, .tile-day").nth(1).click()
     page.wait_for_selector(".overlay", timeout=5000)
-    shot(page, f"{n}-08-editor")
     page.click("[data-act=ed-mode][data-arg='0']")
     page.click("[data-act=ed-pick][data-arg=start]")
-    shot(page, f"{n}-09-time-picker")
-    page.click("[data-act=ed-slot][data-arg='1050']")
+    page.wait_for_selector(".dial", timeout=5000)
+    page.click("[data-act=clk-h][data-arg='17']")
+    page.wait_for_selector("[data-act=clk-m]", timeout=5000)
+    shot(page, f"{n}-06-clock-dial")
+    page.click("[data-act=clk-m][data-arg='30']")
+    page.click("[data-act=clk-style]")  # iOS wheels: same time
+    page.wait_for_selector(".wheels", timeout=5000)
+    shot(page, f"{n}-07-clock-wheels")
+    page.click("[data-act=clk-style]")  # back to the dial
+    page.click("[data-act=clk-ok]")
     page.click("[data-act=ed-save]")
-    page.wait_for_timeout(800)
-    shot(page, f"{n}-10-week-after-edit")
-    page.click("[data-act=side][data-arg=home]")
-    page.click("[data-act=side][data-arg=settings]")
-    page.wait_for_timeout(300)
-    shot(page, f"{n}-11-settings")
-    if n == "iphone":
-        page.evaluate("window.scrollBy(0, 900)")
-        shot(page, f"{n}-12-settings-scrolled")
-        page.evaluate("window.scrollBy(0, -3000)")
-    page.click("[data-act=theme][data-arg=daylight]")
-    page.wait_for_timeout(1200)
-    tok = api("POST", "/api/auth/login", {"person": "kawaii", "password": "ci-pass", "deviceId": "ci-theme"})["token"]
-    prefs = api("GET", "/api/state?since=-1&wait=0", token=tok).get("prefs", {})
-    if prefs.get("theme") != "daylight":
-        raise SystemExit(f"{n}: theme didn't reach the account: {prefs}")
-    print(n, "theme saved to the account")
-    shot(page, f"{n}-13-settings-light")
-    page.click("[data-act=side][data-arg=home]")
-    page.wait_for_timeout(300)
-    shot(page, f"{n}-14-home-light")
-    # The edit made above must have reached the server.
-    state = api("POST", "/api/auth/login", {"person": "kawaii", "password": "ci-pass", "deviceId": "ci-check"})
-    st = api("GET", "/api/state?since=-1&wait=0", token=state["token"])
-    starts = [d.get("start") for d in st["people"]["kawaii"].values()]
+    page.wait_for_timeout(1000)
+    starts = [d.get("start") for d in state("Cat")["people"][IDS["Cat"]].values()]
     if 1050 not in starts:
-        raise SystemExit(f"{n}: edited shift (start 1050) never reached the server: {starts}")
-    print(n, "edit synced to server")
+        raise SystemExit(f"{n}: edited shift (5:30 PM = 1050) never reached the server: {starts}")
+    print(n, "clock edit synced")
+
+    # Pay: a comma works as the decimal point, and the rate follows the account.
+    side(page, "pay")
+    page.fill("#rate", "18,50")
+    page.wait_for_timeout(2500)
+    shot(page, f"{n}-08-pay")
+    rate = state("Cat").get("prefs", {}).get("hourlyRate")
+    if rate != 18.5:
+        raise SystemExit(f"{n}: pay rate didn't reach the account: {rate}")
+    print(n, "pay rate saved to the account")
+
+    # Settings: profile, nicknames, theme (White base, cyan, iOS style).
+    side(page, "settings")
+    shot(page, f"{n}-09-settings")
+    page.click("[data-act=theme-tab][data-arg=white]")
+    page.click("[data-act=theme-accent][data-arg=cyan]")
+    page.click("[data-act=theme-style][data-arg=ios]")
+    page.wait_for_timeout(2500)
+    shot(page, f"{n}-10-theme-white-ios")
+    theme = state("Cat").get("prefs", {}).get("theme")
+    if theme != "white:cyan:ios":
+        raise SystemExit(f"{n}: theme didn't reach the account: {theme}")
+    print(n, "theme saved to the account")
+    # back to dark for the rest
+    page.click("[data-act=theme-tab][data-arg=midnight]")
+    page.click("[data-act=theme-accent][data-arg=purple]")
+    page.click("[data-act=theme-style][data-arg=glass]")
+    page.wait_for_timeout(600)
+    side(page, "home")
+    shot(page, f"{n}-11-home-glass")
+
+    # Photo import (beta): soft check, Tesseract quality varies.
+    if n == "iphone":
+        try:
+            monday = date.fromisoformat(now.date().isoformat()) - timedelta(days=now.weekday())
+            png = os.path.join(OUT, "schedule.png")
+            schedule_png(png, monday)
+            page.click("[data-act=ocr-open]")
+            page.fill("#ocr-name", "Doe, Cat")
+            with page.expect_file_chooser() as fc:
+                page.click("[data-act=ocr-pick]")
+            fc.value.set_files(png)
+            page.wait_for_selector(".ocr-row", timeout=60000)
+            shot(page, f"{n}-12-ocr-review")
+            print(n, "photo import read", page.locator(".ocr-row").count(), "days")
+            page.click("[data-act=ocr-cancel]")
+        except Exception as e:  # experimental: report, don't fail
+            print(n, "photo import (beta) didn't finish:", e)
+            shot(page, f"{n}-12-ocr-problem")
+
+
+def create_account_flow(page):
+    page.goto(BASE + "/ScheduleZero/")
+    page.wait_for_selector("[data-act=acct-new]", timeout=20000)
+    page.click("[data-act=acct-new]")
+    page.wait_for_selector("#acct-name", timeout=5000)
+    page.fill("#acct-name", "Dee")
+    page.click("[data-act=acct-swatch][data-arg='180:100']")  # cyan
+    page.click("[data-act=acct-tab][data-arg='1']")
+    page.click("[data-act=acct-acc-swatch][data-arg='0:0:0']")  # black accent
+    shot(page, "create-01-form")
+    page.click("[data-act=acct-tab][data-arg='0']")
+    page.fill("#acct-pw", "dee-pass")
+    page.fill("#acct-pw2", "dee-pass")
+    page.click("[data-act=acct-save]")
+    page.wait_for_selector(".hero", timeout=20000)
+    shot(page, "create-02-home")
+    users = api("GET", "/api/users")["users"]
+    dee = [u for u in users if u["name"] == "Dee"]
+    if not dee or dee[0]["color"] != "#00FFFF" or dee[0]["accent"] != "#000000" or not dee[0]["hasPassword"]:
+        raise SystemExit(f"account from the app wasn't created right: {dee}")
+    print("account created from the app")
 
 
 if __name__ == "__main__":

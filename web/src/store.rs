@@ -36,7 +36,7 @@ impl Repo {
         r.data.plans.retain(|d, _| *d >= cutoff);
         r.data.reminder_overrides.retain(|d, _| *d >= cutoff);
         r.updated_at.retain(|d, _| *d >= cutoff);
-        for days in r.data.others.iter_mut() {
+        for days in r.data.others.values_mut() {
             days.retain(|d, _| *d >= cutoff);
         }
         r
@@ -123,7 +123,7 @@ impl Repo {
                 self.updated_at.insert(*d, now_ms);
                 self.dirty.insert(*d);
             }
-            self.data.others[p.index()].clear();
+            self.data.others.remove(&p);
         } else {
             self.updated_at.clear();
             self.dirty.clear();
@@ -239,7 +239,7 @@ impl Repo {
         }
         for (p, days) in people {
             if *p != me {
-                self.data.others[p.index()] = days.iter().filter_map(|(d, s)| s.plan.map(|pl| (*d, pl))).collect();
+                self.data.others.insert(*p, days.iter().filter_map(|(d, s)| s.plan.map(|pl| (*d, pl))).collect());
             }
         }
     }
@@ -267,8 +267,9 @@ mod tests {
 
     #[test]
     fn edits_are_dirty_until_uploaded() {
+        let _ = crate::model::tests::people();
         let mut r = Repo::default();
-        r.set_me(Person::Kawaii, 1);
+        r.set_me(Person::of("cat"), 1);
         let d = Day::from_ymd(2026, 11, 27);
         r.set_plan(d, work(960, 1440), 100);
         let sent = r.pending_uploads(100);
@@ -283,32 +284,33 @@ mod tests {
 
     #[test]
     fn server_merge_respects_unsent_edits_and_timestamps() {
+        let _ = crate::model::tests::people();
         let mut r = Repo::default();
-        r.set_me(Person::Kawaii, 1);
+        r.set_me(Person::of("cat"), 1);
         let d = Day::from_ymd(2026, 11, 27);
         r.set_plan(d, work(960, 1440), 100);
         let mut people = BTreeMap::new();
         let mut mine = BTreeMap::new();
         mine.insert(d.0, SyncedDay { plan: Some(DayPlan::Off), updated: 999 });
         mine.insert(d.plus(1).0, SyncedDay { plan: work(720, 900), updated: 50 });
-        people.insert(Person::Kawaii, mine.clone());
+        people.insert(Person::of("cat"), mine.clone());
         let mut samuel = BTreeMap::new();
         samuel.insert(d.0, SyncedDay { plan: work(900, 1300), updated: 5 });
         samuel.insert(d.plus(1).0, SyncedDay { plan: None, updated: 6 });
-        people.insert(Person::Samuel, samuel);
+        people.insert(Person::of("ann"), samuel);
         r.apply_server(&people);
         // The server's copy of `d` (999) is newer than our unsent edit (100): the later edit wins.
         assert_eq!(r.data.plan(d), Some(DayPlan::Off));
         assert_eq!(r.data.plan(d.plus(1)), work(720, 900));
-        assert_eq!(r.data.others_working(d), vec![Person::Samuel]);
-        assert_eq!(r.data.others[Person::Samuel.index()].len(), 1);
+        assert_eq!(r.data.others_working(d), vec![Person::of("ann")]);
+        assert_eq!(r.data.others[&Person::of("ann")].len(), 1);
 
         let sent = r.pending_uploads(0);
         r.mark_uploaded(&sent);
         r.apply_server(&people); // now the newer server copy (999 > 100) wins
         assert_eq!(r.data.plan(d), Some(DayPlan::Off));
         mine.insert(d.0, SyncedDay { plan: None, updated: 10 }); // older: ignored
-        people.insert(Person::Kawaii, mine);
+        people.insert(Person::of("cat"), mine);
         r.apply_server(&people);
         assert_eq!(r.data.plan(d), Some(DayPlan::Off));
     }
@@ -320,11 +322,11 @@ mod tests {
         let min = 60_000;
         let d = Day::from_ymd(2026, 11, 30);
         let mut phone = Repo::default();
-        phone.set_me(Person::Kawaii, 0);
+        phone.set_me(Person::of("cat"), 0);
         phone.set_plan(d, Some(DayPlan::Off), 10 * 60 * min); // offline edit, 10:00
         let other = SyncedDay { plan: work(1000, 1400), updated: 10 * 60 * min + 5 * min }; // 10:05
         let mut people = BTreeMap::new();
-        people.insert(Person::Kawaii, BTreeMap::from([(d.0, other)]));
+        people.insert(Person::of("cat"), BTreeMap::from([(d.0, other)]));
         // Reconnect: the server already has 10:05, so it rejects our 10:00 upload...
         let sent = phone.pending_uploads(0);
         phone.mark_uploaded(&sent);
@@ -336,7 +338,7 @@ mod tests {
         // Same, but the state arrives before the upload: the newer edit still wins, and our
         // older edit is no longer queued, so it is never sent.
         let mut phone = Repo::default();
-        phone.set_me(Person::Kawaii, 0);
+        phone.set_me(Person::of("cat"), 0);
         phone.set_plan(d, Some(DayPlan::Off), 10 * 60 * min);
         phone.apply_server(&people);
         assert_eq!(phone.data.plan(d), work(1000, 1400));
@@ -344,7 +346,7 @@ mod tests {
 
         // And the other way round: our offline edit is the later one, so it stays queued and wins.
         let mut phone = Repo::default();
-        phone.set_me(Person::Kawaii, 0);
+        phone.set_me(Person::of("cat"), 0);
         phone.set_plan(d, Some(DayPlan::Off), 10 * 60 * min + 9 * min);
         phone.apply_server(&people);
         assert_eq!(phone.data.plan(d), Some(DayPlan::Off));
@@ -355,7 +357,7 @@ mod tests {
     fn read_marks_survive_until_the_server_has_them() {
         use crate::model::InboxMessage;
         let mut r = Repo::default();
-        r.set_me(Person::Kawaii, 0);
+        r.set_me(Person::of("cat"), 0);
         let msg = |id: &str, read: i64| InboxMessage { id: id.into(), created: 5, read, ..Default::default() };
         r.apply_server_extras(None, Some(vec![msg("a", 0), msg("b", 0)]));
         assert_eq!(r.data.unread_count(), 2);
@@ -374,20 +376,22 @@ mod tests {
 
     #[test]
     fn switching_person_wipes_first_sign_in_keeps() {
+        let _ = crate::model::tests::people();
         let mut r = Repo::default();
         let d = Day::from_ymd(2026, 11, 27);
         r.set_plan(d, work(960, 1440), 5);
         r.mark_uploaded(&r.pending_uploads(0));
-        r.set_me(Person::Samuel, 7);
+        r.set_me(Person::of("ann"), 7);
         assert_eq!(r.pending_uploads(0).get(&d.0).unwrap().updated, 7);
-        r.set_me(Person::Autism, 8);
+        r.set_me(Person::of("ben"), 8);
         assert!(r.data.plans.is_empty() && !r.has_pending_uploads());
     }
 
     #[test]
     fn week_tools() {
+        let _ = crate::model::tests::people();
         let mut r = Repo::default();
-        r.set_me(Person::Kawaii, 1);
+        r.set_me(Person::of("cat"), 1);
         let mon = Day::from_ymd(2026, 11, 23);
         r.set_plan(mon, work(960, 1440), 2);
         r.copy_week(mon, mon.plus(7), 3);
@@ -401,6 +405,7 @@ mod tests {
 
     #[test]
     fn load_prunes_old_weeks_and_survives_garbage() {
+        let _ = crate::model::tests::people();
         let mut r = Repo::default();
         let today = Day::from_ymd(2026, 11, 27);
         r.data.plans.insert(today.plus(-200).0, DayPlan::Off);

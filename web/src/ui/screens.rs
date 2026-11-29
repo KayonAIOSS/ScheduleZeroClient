@@ -22,6 +22,15 @@ pub fn home(a: &App, now: LocalTime) -> String {
     let last_week = this_week.plus(-7);
 
     let mut banners = String::new();
+    if let Some(me) = data.me {
+        if !me.has_password() {
+            banners.push_str(&info_banner(
+                "This account has no password",
+                "Please reset your password so you can sign in on your other devices.",
+                &btn("filled", "Set password", "sync-now", ""),
+            ));
+        }
+    }
     banners.push_str(&install_banner(a));
     banners.push_str(&carpool_suggestions(data, active, now));
     let waiting = data.carpools_awaiting_me();
@@ -32,21 +41,28 @@ pub fn home(a: &App, now: LocalTime) -> String {
             &btn("filled", "Open inbox", if a.ui.desktop { "side" } else { "nav" }, "inbox"),
         ));
     }
+    // The photo import sits on the right of the "add hours" panels, smaller than the main buttons.
+    let scan = |week: Day| {
+        format!(r#"<span class="grow"></span><button class="btn text small" data-act="ocr-open" data-arg="{}">{}<span>Scan schedule (beta)</span></button>"#, week.0, icon("camera"))
+    };
+    // Hours for next week come out Saturday afternoon: don't ask before then.
+    let next_week_due = (today.weekday() == 5 && now.hour() >= 12) || today.weekday() == 6;
     if !data.has_any_entry(this_week) {
         let mut actions = btn("filled", "Enter week", "nav", &format!("week:{}", this_week.0));
         if data.has_any_entry(last_week) {
             actions.push_str(&btn("outlined", "Copy last week", "copy-week", &format!("{}:{}", last_week.0, this_week.0)));
         }
+        actions.push_str(&scan(this_week));
         banners.push_str(&info_banner(
             "This week's schedule isn't in yet",
             "Weeks reset Sunday at 11:59 PM so old hours never carry over. Add this week's times to get started.",
             &actions,
         ));
-    } else if today.weekday() >= 4 && !data.has_any_entry(next_week) {
+    } else if next_week_due && !data.has_any_entry(next_week) {
         banners.push_str(&info_banner(
             "Got next week's hours?",
             "Enter them any time — they'll load automatically when the week rolls over at Sunday 11:59 PM.",
-            &btn("filled", "Add next week", "nav", &format!("week:{}", next_week.0)),
+            &format!("{}{}", btn("filled", "Add next week", "nav", &format!("week:{}", next_week.0)), scan(next_week)),
         ));
     }
 
@@ -63,6 +79,7 @@ pub fn home(a: &App, now: LocalTime) -> String {
         upcoming.push_str(&day_card(d, data, now, label, false));
     }
     let hero = hero(data, active, now);
+    let hero = format!("{hero}{}", break_panel(data));
     let summary = week_summary(data, this_week, today);
     let plan_next = format!(r#"<button class="btn text full" data-act="nav" data-arg="week:{}">Plan next week →</button>"#, next_week.0);
 
@@ -170,6 +187,9 @@ fn work_hero(data: &AppData, d: Day, start_m: i32, end_m: i32, now: LocalTime) -
     if now >= start && now < end {
         let pct = ((now.0 - start.0) as f64 / (end.0 - start.0).max(1) as f64 * 100.0).clamp(0.0, 100.0);
         let _ = write!(out, r#"<div class="progress mt12"><div style="width:{pct:.1}%"></div></div>"#);
+        if data.break_state.is_none() {
+            let _ = write!(out, r#"<button class="btn tonal break-btn mt12" data-act="break-start">{}<span>Take a break</span></button>"#, icon("clock"));
+        }
     }
     let _ = write!(
         out,
@@ -199,6 +219,34 @@ fn work_hero(data: &AppData, d: Day, start_m: i32, end_m: i32, now: LocalTime) -
         data.settings.commute_minutes
     );
     out
+}
+
+/// The break timer: 30 minutes, green, then yellow under 5 minutes, then red at 1 minute. Extending
+/// adds a minute but never turns it back to an earlier colour.
+fn break_panel(data: &AppData) -> String {
+    let Some(b) = &data.break_state else { return String::new() };
+    let now = crate::browser::now_ms();
+    let left = b.end - now;
+    let stage = b.stage_at(now);
+    let (cls, msg) = match stage {
+        0 => ("green", "On break"),
+        1 => ("yellow", "Get ready to clock back in…"),
+        _ => ("red", "Time to clock in."),
+    };
+    let clock = if left > 0 {
+        let secs = (left + 999) / 1000;
+        format!("{}:{:02}", secs / 60, secs % 60)
+    } else {
+        let over = (-left) / 1000;
+        format!("+{}:{:02}", over / 60, over % 60)
+    };
+    let total = (b.end - b.start).max(1);
+    let pct = (((now - b.start) as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
+    format!(
+        r#"<div class="card break-card {cls}"><div class="row center"><div class="grow"><div class="t-label">BREAK</div><div class="break-clock">{clock}</div><div class="t-title">{msg}</div></div></div><div class="progress mt12"><div style="width:{pct:.1}%"></div></div><div class="row gap8 mt12 wrap">{}{}</div></div>"#,
+        btn("tonal", "Extend 1 min", "break-extend", ""),
+        btn("text", "End break", "break-end", "")
+    )
 }
 
 fn tile(label: &str, t: LocalTime, work_day: Day, use24: bool, emphasize: bool) -> String {
@@ -245,7 +293,7 @@ fn also_working(data: &AppData, d: Day) -> String {
 fn week_summary(data: &AppData, week: Day, today: Day) -> String {
     let minutes = data.week_minutes(week);
     let pay = data
-        .settings
+        .prefs
         .hourly_rate
         .map(|r| format!(r#"<div class="t-small dim">≈ {} before tax</div>"#, fmt::money(r * minutes as f64 / 60.0)))
         .unwrap_or_default();
@@ -347,7 +395,7 @@ fn week_stats(data: &AppData, week: Day) -> String {
     let off = days.iter().filter(|d| data.plan(**d) == Some(DayPlan::Off)).count();
     let unset = days.iter().filter(|d| data.plan(**d).is_none()).count();
     let pay = data
-        .settings
+        .prefs
         .hourly_rate
         .map(|r| format!(r#"<div class="t-small dim center-text pb12">Estimated pay ≈ {} before tax</div>"#, fmt::money(r * minutes as f64 / 60.0)))
         .unwrap_or_default();
@@ -488,11 +536,12 @@ pub fn settings(a: &App, now: LocalTime) -> String {
         ));
     }
 
+    groups.push(super::people::profile_group(a));
     groups.push(group(
         "Appearance",
         &format!(
             r#"{}<div class="divider"></div>{}"#,
-            theme_picker(crate::themes::find(&s.theme, s.dark_mode).id),
+            theme_picker(a),
             toggle_row("24-hour clock", "Show 16:00 instead of 4:00 PM", s.use24h, "s-24h")
         ),
     ));
@@ -564,13 +613,11 @@ pub fn settings(a: &App, now: LocalTime) -> String {
     if s.weekly_prompt {
         weekly.push_str(r#"<div class="divider"></div>"#);
         let m = s.weekly_prompt_minutes;
-        weekly.push_str(&stepper(
-            "Sunday at",
-            &fmt::time(LocalTime(m as i64 * 60), s.use24h),
-            "weekly-dec",
-            "weekly-inc",
-            m > 6 * 60,
-            m < 23 * 60 + 45,
+        let m = s.weekly_prompt_minutes;
+        weekly.push_str(&format!(
+            r#"<div class="list-row"><div class="grow t-title">Sunday at</div><button class="btn tonal" data-act="weekly-time">{}<span>{}</span></button></div>"#,
+            icon("clock"),
+            fmt::time(LocalTime(m as i64 * 60), s.use24h)
         ));
     }
     groups.push(group("Weekly check-in", &weekly));
@@ -598,13 +645,10 @@ pub fn settings(a: &App, now: LocalTime) -> String {
     ));
 
     groups.push(group(
-        "Commute & pay",
-        &format!(
-            r#"{}<div class="divider"></div><div class="list-col"><label class="field"><span class="field-label">Hourly pay (optional)</span><span class="field-box"><span class="dim">$</span><input type="text" inputmode="decimal" autocomplete="off" id="rate" data-input="rate" value="{}" placeholder="0.00"></span></label><div class="t-small dim">Shows estimated weekly pay. Leave blank to hide.</div></div>"#,
-            stepper("Drive time", &format!("{} min", s.commute_minutes), "commute-dec", "commute-inc", s.commute_minutes > 5, s.commute_minutes < 120),
-            esc(&a.ui.rate_text)
-        ),
+        "Commute",
+        &stepper("Drive time", &format!("{} min", s.commute_minutes), "commute-dec", "commute-inc", s.commute_minutes > 5, s.commute_minutes < 120),
     ));
+    groups.push(super::people::nicknames_group(a));
 
     if !crate::app::is_standalone() {
         let (sub, label, act) = if crate::app::is_ios() {
@@ -725,20 +769,48 @@ pub fn inbox(a: &App) -> String {
 }
 
 /// Theme swatches. The choice is saved on this device and on your account, so it follows you.
-fn theme_picker(selected: &str) -> String {
-    let mut out = String::from(r#"<div class="list-col"><div class="t-title">Theme</div><div class="t-small dim">Saved to your account, so it's the same on every device.</div><div class="themes mt8">"#);
-    for t in crate::themes::THEMES.iter() {
-        out.push_str(&format!(
-            r#"<button class="theme-swatch{}" data-act="theme" data-arg="{}" aria-pressed="{}"><span class="swatch" style="background:{};border-color:{}"><span style="background:{}"></span></span><span class="t-label">{}</span></button>"#,
-            if t.id == selected { " on" } else { "" },
-            t.id,
-            t.id == selected,
+fn theme_picker(a: &App) -> String {
+    use crate::themes::{build, parse, ACCENTS, BASES, STYLES};
+    let current = parse(&a.repo.data.prefs.theme, a.repo.data.settings.dark_mode);
+    let tab = a.ui.theme_tab.unwrap_or(current.base.id);
+    let base = BASES.iter().find(|b| b.id == tab).unwrap_or(&BASES[0]);
+    let mut tabs = String::new();
+    for b in BASES.iter() {
+        let _ = write!(tabs, r#"<button class="seg{}" data-act="theme-tab" data-arg="{}">{}</button>"#, if b.id == base.id { " on" } else { "" }, b.id, b.name);
+    }
+    let mut accents = String::new();
+    for ac in ACCENTS.iter() {
+        let t = build(base, ac, current.style);
+        let on = current.base.id == base.id && current.accent.id == ac.id;
+        let _ = write!(
+            accents,
+            r#"<button class="theme-swatch{}" data-act="theme-accent" data-arg="{}" aria-pressed="{on}"><span class="swatch" style="background:{};border-color:{}"><span style="background:{}"></span></span><span class="t-label">{}</span></button>"#,
+            if on { " on" } else { "" },
+            ac.id,
             t.colors[7],
             t.colors[15],
             t.colors[0],
-            t.name
-        ));
+            ac.name
+        );
     }
-    out.push_str("</div></div>");
-    out
+    let mut styles = String::new();
+    for st in STYLES.iter() {
+        let on = current.style.id == st.id;
+        let _ = write!(
+            styles,
+            r#"<button class="style-chip{}" data-act="theme-style" data-arg="{}"><span class="t-title">{}</span><span class="t-small dim">{}</span></button>"#,
+            if on { " on" } else { "" },
+            st.id,
+            st.name,
+            st.blurb
+        );
+    }
+    format!(
+        r#"<div class="list-col"><div class="t-title">Theme</div><div class="t-small dim">Saved to your account, so it's the same on every device. Now: {} · {} · {}</div>
+<div class="segmented mt8">{tabs}</div><div class="themes mt10">{accents}</div>
+<div class="t-title mt12">Style</div><div class="styles mt6">{styles}</div></div>"#,
+        current.base.name,
+        current.accent.name,
+        current.style.name
+    )
 }

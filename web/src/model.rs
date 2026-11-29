@@ -1,51 +1,159 @@
-//! Same data model and rules as the Android app (`data/Models.kt`, `data/Person.kt`).
+//! Same data model and rules as the Android app (`data/Models.kt`).
 
 use crate::time::{Day, LocalTime};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-/// The only three accounts. IDs match the server (see server/PROTOCOL.md).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Person {
-    Samuel,
-    Autism,
-    Kawaii,
+/// An account, as the server lists it.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct User {
+    pub id: String,
+    pub name: String,
+    /// Main colour (the big circle).
+    pub color: String,
+    /// Accent (the small inner circle).
+    pub accent: String,
+    pub has_password: bool,
 }
 
+thread_local! {
+    /// Every person id seen so far; a `Person` is an index into this list.
+    static IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Accounts from the server, in the server's order.
+    static USERS: RefCell<Vec<User>> = const { RefCell::new(Vec::new()) };
+    /// My nicknames for other people.
+    static NICKS: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Updates who exists and what I call them. Call whenever `AppData::users` or the nicknames change.
+pub fn set_people(users: &[User], nicknames: &BTreeMap<String, String>) {
+    for u in users {
+        Person::of(&u.id);
+    }
+    USERS.with(|x| *x.borrow_mut() = users.to_vec());
+    NICKS.with(|x| *x.borrow_mut() = nicknames.clone());
+}
+
+/// One person (account). Small and copyable; names and colours come from the account list.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Person(u32);
+
 impl Person {
-    pub const ALL: [Person; 3] = [Person::Samuel, Person::Autism, Person::Kawaii];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Person::Samuel => "samuel",
-            Person::Autism => "autism",
-            Person::Kawaii => "kawaii",
-        }
+    /// The person with this id (whether or not the account list has arrived yet).
+    pub fn of(id: &str) -> Person {
+        IDS.with(|ids| {
+            let mut ids = ids.borrow_mut();
+            match ids.iter().position(|x| x == id) {
+                Some(i) => Person(i as u32),
+                None => {
+                    ids.push(id.to_string());
+                    Person(ids.len() as u32 - 1)
+                }
+            }
+        })
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Person::Samuel => "Samuel",
-            Person::Autism => "Autism",
-            Person::Kawaii => "Kawaii",
-        }
-    }
-
-    pub fn color(self) -> &'static str {
-        match self {
-            Person::Samuel => "#E53935",
-            Person::Autism => "#1E88E5",
-            Person::Kawaii => "#9C4DFF",
-        }
-    }
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-
+    /// The person with this id, if that account exists.
     pub fn from_id(id: &str) -> Option<Person> {
-        Person::ALL.into_iter().find(|p| p.id() == id)
+        USERS.with(|u| u.borrow().iter().any(|x| x.id == id)).then(|| Person::of(id))
+    }
+
+    /// Everyone, in the server's order.
+    pub fn all() -> Vec<Person> {
+        let ids: Vec<String> = USERS.with(|u| u.borrow().iter().map(|x| x.id.clone()).collect());
+        ids.iter().map(|id| Person::of(id)).collect()
+    }
+
+    pub fn id(self) -> String {
+        IDS.with(|ids| ids.borrow().get(self.0 as usize).cloned().unwrap_or_default())
+    }
+
+    pub fn user(self) -> Option<User> {
+        let id = self.id();
+        USERS.with(|u| u.borrow().iter().find(|x| x.id == id).cloned())
+    }
+
+    /// The account's own name.
+    pub fn real_name(self) -> String {
+        self.user().map(|u| u.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "Someone".into())
+    }
+
+    /// What I call them: my nickname for them, or their name.
+    pub fn name(self) -> String {
+        let id = self.id();
+        NICKS.with(|n| n.borrow().get(&id).cloned()).filter(|n| !n.is_empty()).unwrap_or_else(|| self.real_name())
+    }
+
+    pub fn color(self) -> String {
+        self.user().map(|u| u.color).filter(|c| !c.is_empty()).unwrap_or_else(|| "#9E9E9E".into())
+    }
+
+    pub fn accent(self) -> String {
+        self.user().map(|u| u.accent).filter(|c| !c.is_empty()).unwrap_or_else(|| self.color())
+    }
+
+    pub fn has_password(self) -> bool {
+        self.user().map(|u| u.has_password).unwrap_or(true)
+    }
+}
+
+impl Serialize for Person {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.id())
+    }
+}
+
+impl<'de> Deserialize<'de> for Person {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Person, D::Error> {
+        let id = String::deserialize(d)?;
+        Ok(Person::of(&id))
+    }
+}
+
+/// Account-wide preferences: saved on the server, so they follow the person to every device.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Prefs {
+    /// When these were last changed (server clock). The most recent change wins.
+    pub updated: i64,
+    /// "base:accent:style", see themes.rs.
+    pub theme: String,
+    /// My names for other people, by their id.
+    pub nicknames: BTreeMap<String, String>,
+    pub hourly_rate: Option<f64>,
+    /// "android" (dial) or "ios" (wheels).
+    pub clock_style: String,
+    /// My name as printed on the paper schedule (for the photo import).
+    pub schedule_name: String,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { updated: 0, theme: String::new(), nicknames: BTreeMap::new(), hourly_rate: None,
+                clock_style: "android".into(), schedule_name: String::new() }
+    }
+}
+
+/// A break in progress (this device only). Times are Unix ms.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BreakState {
+    pub start: i64,
+    pub end: i64,
+    /// 0 green, 1 yellow (< 5 min), 2 red (<= 1 min). Never goes back down, even when extended.
+    pub stage: u8,
+}
+
+impl BreakState {
+    pub const LENGTH_MS: i64 = 30 * 60_000;
+
+    /// The colour stage right now: the stage reached so far, or later if time ran down.
+    pub fn stage_at(&self, now_ms: i64) -> u8 {
+        let left = self.end - now_ms;
+        let by_time = if left <= 60_000 { 2 } else if left < 5 * 60_000 { 1 } else { 0 };
+        self.stage.max(by_time)
     }
 }
 
@@ -96,7 +204,6 @@ pub struct Settings {
     pub weekly_prompt: bool,
     /// Minutes after midnight on Sunday for the "enter your schedule" prompt.
     pub weekly_prompt_minutes: i32,
-    pub hourly_rate: Option<f64>,
     /// Notify about carpool requests, offers and answers.
     pub carpool_notifications: bool,
     /// Ask "carpool?" when someone starts or ends work at about the same time as you.
@@ -105,12 +212,6 @@ pub struct Settings {
     pub carpool_window: i32,
     /// Shift reminders mention who you're riding with.
     pub carpool_in_reminders: bool,
-    /// App theme id (see themes.rs). Empty = Midnight or Daylight from `dark_mode`. Follows the account.
-    pub theme: String,
-    /// When the theme was last changed (server clock), for "most recent change wins".
-    pub theme_updated: i64,
-    /// Changed here but not sent to the server yet.
-    pub theme_pending: bool,
 }
 
 pub const CARPOOL_WINDOWS: [i32; 4] = [0, 15, 30, 60];
@@ -125,14 +226,10 @@ impl Default for Settings {
             commute_minutes: 30,
             weekly_prompt: false,
             weekly_prompt_minutes: 10 * 60,
-            hourly_rate: None,
             carpool_notifications: true,
             suggest_carpools: true,
             carpool_window: 0,
             carpool_in_reminders: true,
-            theme: String::new(),
-            theme_updated: 0,
-            theme_pending: false,
         }
     }
 }
@@ -204,16 +301,17 @@ impl Carpool {
         Dir::parse(&self.dir)
     }
     pub fn sender(&self) -> Option<Person> {
-        Person::from_id(&self.from)
+        (!self.from.is_empty()).then(|| Person::of(&self.from))
     }
     pub fn recipients(&self) -> Vec<Person> {
-        self.to.iter().filter_map(|p| Person::from_id(p)).collect()
+        self.to.iter().map(|p| Person::of(p)).collect()
     }
     pub fn answer(&self, p: Person) -> Option<&str> {
-        self.responses.get(p.id()).map(|a| a.answer.as_str())
+        self.responses.get(&p.id()).map(|a| a.answer.as_str())
     }
     pub fn involves(&self, p: Person) -> bool {
-        self.from == p.id() || self.to.iter().any(|t| t == p.id())
+        let id = p.id();
+        self.from == id || self.to.iter().any(|t| *t == id)
     }
     pub fn is_request(&self) -> bool {
         self.kind == "request"
@@ -256,8 +354,15 @@ pub struct AppData {
     pub settings: Settings,
     /// Who this device is signed in as (None until chosen).
     pub me: Option<Person>,
-    /// Everyone else's schedules as last received from the server, indexed by `Person::index`.
-    pub others: [BTreeMap<i32, DayPlan>; 3],
+    /// Everyone else's schedules as last received from the server.
+    pub others: BTreeMap<Person, BTreeMap<i32, DayPlan>>,
+    /// Everyone's accounts (names, colours), as last received from the server.
+    pub users: Vec<User>,
+    /// My account-wide preferences, and whether a change here hasn't reached the server yet.
+    pub prefs: Prefs,
+    pub prefs_pending: bool,
+    /// A break in progress on this device.
+    pub break_state: Option<BreakState>,
     /// Everyone's carpools, as last received from the server.
     pub carpools: Vec<Carpool>,
     /// This person's messages, newest first.
@@ -273,9 +378,9 @@ impl AppData {
 
     /// Other people working on `d`, in fixed order.
     pub fn others_working(&self, d: Day) -> Vec<Person> {
-        Person::ALL
+        Person::all()
             .into_iter()
-            .filter(|p| Some(*p) != self.me && matches!(self.others[p.index()].get(&d.0), Some(DayPlan::Work { .. })))
+            .filter(|p| Some(*p) != self.me && matches!(self.plan_for(*p, d), Some(DayPlan::Work { .. })))
             .collect()
     }
 
@@ -283,8 +388,29 @@ impl AppData {
         if Some(p) == self.me {
             self.plan(d)
         } else {
-            self.others[p.index()].get(&d.0).copied()
+            self.others.get(&p).and_then(|days| days.get(&d.0)).copied()
         }
+    }
+
+    /// Everyone except me.
+    pub fn other_people(&self) -> Vec<Person> {
+        Person::all().into_iter().filter(|p| Some(*p) != self.me).collect()
+    }
+
+    /// Minutes worked between `from` and `to` (local times), from the shifts entered.
+    pub fn minutes_worked(&self, from: LocalTime, to: LocalTime) -> i64 {
+        let mut total = 0;
+        let mut d = from.day().plus(-1);
+        while d <= to.day() {
+            if let Some((s, e)) = self.work_plan(d) {
+                let (a, b) = (d.at(s).max(from), d.at(e).min(to));
+                if b > a {
+                    total += (b.0 - a.0) / 60;
+                }
+            }
+            d = d.plus(1);
+        }
+        total
     }
 
     pub fn reminder_enabled(&self, d: Day) -> bool {
@@ -347,7 +473,7 @@ impl AppData {
     pub fn carpool_matches(&self, d: Day, dir: Dir) -> Vec<Person> {
         let Some((ms, me_end)) = self.work_plan(d) else { return vec![] };
         let mine = if dir == Dir::To { ms } else { me_end };
-        Person::ALL
+        Person::all()
             .into_iter()
             .filter(|p| Some(*p) != self.me)
             .filter(|p| match self.plan_for(*p, d).and_then(DayPlan::work) {
@@ -392,7 +518,15 @@ impl AppData {
     /// Carpools waiting for my answer.
     pub fn carpools_awaiting_me(&self) -> usize {
         let Some(me) = self.me else { return 0 };
-        self.carpools.iter().filter(|c| c.cancelled == 0 && c.to.iter().any(|t| t == me.id()) && c.answer(me).is_none()).count()
+        let id = me.id();
+        self.carpools.iter().filter(|c| c.cancelled == 0 && c.to.iter().any(|t| *t == id) && c.answer(me).is_none()).count()
+    }
+
+    /// My open carpools (requests + offers) from today on. The server allows 3.
+    pub fn my_open_carpools(&self, today: Day) -> Vec<&Carpool> {
+        let Some(me) = self.me else { return vec![] };
+        let (id, iso) = (me.id(), today.iso());
+        self.carpools.iter().filter(|c| c.from == id && c.cancelled == 0 && c.day >= iso).collect()
     }
 
     pub fn unread_count(&self) -> usize {
@@ -416,18 +550,28 @@ impl AppData {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
+    pub fn people() -> (Person, Person, Person) {
+        let users: Vec<User> = ["ann", "ben", "cat"]
+            .iter()
+            .map(|id| User { id: id.to_string(), name: id[..1].to_uppercase() + &id[1..], color: "#FF0000".into(), ..Default::default() })
+            .collect();
+        set_people(&users, &BTreeMap::new());
+        (Person::of("ann"), Person::of("ben"), Person::of("cat"))
+    }
+
     fn data() -> AppData {
-        let mut d = AppData { me: Some(Person::Kawaii), ..Default::default() };
+        let (ann, ben, cat) = people();
+        let mut d = AppData { me: Some(cat), ..Default::default() };
         let mon = Day::from_ymd(2026, 11, 23);
         d.plans.insert(mon.0, DayPlan::Work { start: 960, end: 1440 });
         d.plans.insert(mon.plus(1).0, DayPlan::Off);
         d.plans.insert(mon.plus(2).0, DayPlan::Work { start: 1020, end: 1530 });
         d.plans.insert(mon.plus(3).0, DayPlan::Work { start: 960, end: 1440 });
-        d.others[Person::Samuel.index()].insert(mon.0, DayPlan::Work { start: 900, end: 1380 });
-        d.others[Person::Autism.index()].insert(mon.0, DayPlan::Off);
+        d.others.entry(ann).or_default().insert(mon.0, DayPlan::Work { start: 900, end: 1380 });
+        d.others.entry(ben).or_default().insert(mon.0, DayPlan::Off);
         d
     }
 
@@ -439,7 +583,7 @@ mod tests {
         assert_eq!(d.week_shift_count(mon), 3);
         assert!(d.has_any_entry(mon));
         assert!(!d.has_any_entry(mon.plus(7)));
-        assert_eq!(d.others_working(mon), vec![Person::Samuel]);
+        assert_eq!(d.others_working(mon), vec![Person::of("ann")]);
         assert_eq!(d.recent_shifts(4), vec![(960, 1440), (1020, 1530)]);
     }
 
@@ -470,14 +614,14 @@ mod tests {
     fn carpool_matches_use_start_for_to_and_end_for_from() {
         let mut d = data();
         let mon = Day::from_ymd(2026, 11, 23);
-        // Kawaii 960–1440, Samuel 900–1380: no exact match either way.
+        // Cat 960–1440, Ann 900–1380: no exact match either way.
         assert!(d.carpool_matches(mon, Dir::To).is_empty());
-        d.others[Person::Samuel.index()].insert(mon.0, DayPlan::Work { start: 960, end: 1200 });
-        assert_eq!(d.carpool_matches(mon, Dir::To), vec![Person::Samuel]);
+        d.others.entry(Person::of("ann")).or_default().insert(mon.0, DayPlan::Work { start: 960, end: 1200 });
+        assert_eq!(d.carpool_matches(mon, Dir::To), vec![Person::of("ann")]);
         assert!(d.carpool_matches(mon, Dir::From).is_empty(), "to and from are independent");
         d.settings.carpool_window = 30;
-        d.others[Person::Autism.index()].insert(mon.0, DayPlan::Work { start: 700, end: 1420 });
-        assert_eq!(d.carpool_matches(mon, Dir::From), vec![Person::Autism]);
+        d.others.entry(Person::of("ben")).or_default().insert(mon.0, DayPlan::Work { start: 700, end: 1420 });
+        assert_eq!(d.carpool_matches(mon, Dir::From), vec![Person::of("ben")]);
         assert!(d.carpool_matches(mon.plus(1), Dir::To).is_empty(), "I'm off Tuesday");
     }
 
@@ -485,23 +629,59 @@ mod tests {
     fn rides_and_summary() {
         let mut d = data();
         let mon = Day::from_ymd(2026, 11, 23);
-        let mut c = Carpool { id: "c1".into(), from: "kawaii".into(), kind: "request".into(), day: mon.iso(), dir: "to".into(),
-            to: vec!["samuel".into(), "autism".into()], ..Default::default() };
+        let mut c = Carpool { id: "c1".into(), from: "cat".into(), kind: "request".into(), day: mon.iso(), dir: "to".into(),
+            to: vec!["ann".into(), "ben".into()], ..Default::default() };
         d.carpools.push(c.clone());
         assert!(d.has_active_carpool(mon, Dir::To));
         assert!(!d.has_active_carpool(mon, Dir::From));
         assert_eq!(d.ride_summary(mon, Dir::To), None);
-        c.responses.insert("samuel".into(), Answer { answer: "yes".into(), at: 1 });
-        c.responses.insert("autism".into(), Answer { answer: "no".into(), at: 1 });
+        c.responses.insert("ann".into(), Answer { answer: "yes".into(), at: 1 });
+        c.responses.insert("ben".into(), Answer { answer: "no".into(), at: 1 });
         d.carpools = vec![c.clone()];
-        assert_eq!(d.ride_summary(mon, Dir::To).as_deref(), Some("Samuel drives you"));
+        assert_eq!(d.ride_summary(mon, Dir::To).as_deref(), Some("Ann drives you"));
         c.kind = "offer".into();
         d.carpools = vec![c.clone()];
-        assert_eq!(d.ride_summary(mon, Dir::To).as_deref(), Some("You drive Samuel"));
+        assert_eq!(d.ride_summary(mon, Dir::To).as_deref(), Some("You drive Ann"));
         c.cancelled = 5;
         d.carpools = vec![c];
         assert_eq!(d.ride_summary(mon, Dir::To), None);
         assert!(!d.has_active_carpool(mon, Dir::To));
+    }
+
+    #[test]
+    fn people_names_nicknames_and_serialisation() {
+        let (ann, ben, _) = people();
+        assert_eq!(ann.name(), "Ann");
+        let users = vec![User { id: "ann".into(), name: "Ann".into(), ..Default::default() }];
+        let nicks = BTreeMap::from([("ann".to_string(), "Annie".to_string())]);
+        set_people(&users, &nicks);
+        assert_eq!(ann.name(), "Annie");
+        assert_eq!(ann.real_name(), "Ann");
+        assert_eq!(Person::all(), vec![ann]);
+        assert_eq!(Person::from_id("ben"), None, "no account any more");
+        assert_eq!(serde_json::to_string(&ben).unwrap(), "\"ben\"");
+        let back: Person = serde_json::from_str("\"ben\"").unwrap();
+        assert_eq!(back, ben);
+    }
+
+    #[test]
+    fn break_colours_only_move_forward() {
+        let mut b = BreakState { start: 0, end: BreakState::LENGTH_MS, stage: 0 };
+        assert_eq!(b.stage_at(0), 0);
+        assert_eq!(b.stage_at(BreakState::LENGTH_MS - 4 * 60_000), 1);
+        b.stage = b.stage_at(BreakState::LENGTH_MS - 30_000);
+        assert_eq!(b.stage, 2);
+        b.end += 10 * 60_000; // extended: plenty of time again, but stays red
+        assert_eq!(b.stage_at(BreakState::LENGTH_MS - 30_000), 2);
+    }
+
+    #[test]
+    fn minutes_worked_counts_only_the_part_inside_the_range() {
+        let d = data();
+        let mon = Day::from_ymd(2026, 11, 23);
+        // Monday 16:00-24:00: from 20:00 that day to Tuesday noon = 4 h.
+        assert_eq!(d.minutes_worked(mon.at(20 * 60), mon.plus(1).at(12 * 60)), 240);
+        assert_eq!(d.minutes_worked(mon.at(0), mon.plus(7).at(0)), 480 + 510 + 480);
     }
 
     #[test]

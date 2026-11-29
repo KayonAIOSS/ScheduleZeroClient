@@ -6,6 +6,7 @@ mod app;
 mod browser;
 mod carpool;
 mod dom;
+mod features;
 mod model;
 mod push;
 mod store;
@@ -29,4 +30,5 @@ fn main() {
     sync::start();
     push::on_signed_in();
     wasm_bindgen_futures::spawn_local(sync::fetch_server_version());
+    wasm_bindgen_futures::spawn_local(sync::load_users());
 }

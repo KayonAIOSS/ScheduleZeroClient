@@ -18,6 +18,79 @@ pub enum Route {
     Week(Day),
     Settings,
     Inbox,
+    Pay,
+}
+
+/// What the clock panel is setting.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ClockTarget {
+    EditorStart,
+    EditorEnd,
+    WeeklyPrompt,
+    BreakStart,
+    OcrStart(usize),
+    OcrEnd(usize),
+}
+
+/// The clock panel: Android-style dial or iOS-style wheels (same time either way).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ClockPicker {
+    pub target: ClockTarget,
+    /// 0..23
+    pub hour: u32,
+    /// 0..59
+    pub minute: u32,
+    /// Dial only: picking minutes (after the hour).
+    pub minutes_phase: bool,
+    /// Shift times: only 12:00 PM to 2:00 AM are allowed.
+    pub work_range: bool,
+}
+
+/// Create-account form, also used to edit your own profile.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct AccountForm {
+    pub editing: bool,
+    pub name: String,
+    /// Main colour as hue (0..360) and saturation (0..100), always at full brightness.
+    pub hue: f64,
+    pub sat: f64,
+    /// Accent: same as the main colour unless changed.
+    pub accent_custom: bool,
+    pub acc_hue: f64,
+    pub acc_sat: f64,
+    /// Brightness 0..100 (0 = black).
+    pub acc_val: f64,
+    /// 0 = colour tab, 1 = accent tab.
+    pub tab: u8,
+    pub password: String,
+    pub password2: String,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+/// One day read from a schedule photo, for checking before saving.
+#[derive(Clone, PartialEq, Debug)]
+pub struct OcrDay {
+    pub date: Day,
+    pub mode: EditMode,
+    pub start: i32,
+    pub end: i32,
+    /// What was read for that day.
+    pub text: String,
+    /// Include this day when saving.
+    pub keep: bool,
+}
+
+/// The experimental schedule-photo import.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct OcrSheet {
+    /// Monday of the week being imported.
+    pub week: Option<Day>,
+    pub name: String,
+    pub busy: bool,
+    pub error: Option<String>,
+    /// Set once the photo was read.
+    pub days: Vec<OcrDay>,
 }
 
 /// Writing a new carpool request/offer in the carpool sheet.
@@ -89,6 +162,12 @@ pub struct Ui {
     pub carpool: Option<CarpoolSheet>,
     /// The backup-server field in Settings, as typed.
     pub backup_text: String,
+    pub clock: Option<ClockPicker>,
+    pub account: Option<AccountForm>,
+    pub ocr: Option<OcrSheet>,
+    /// Theme picker: which base tab is open.
+    pub theme_tab: Option<&'static str>,
+    pub profile_error: Option<String>,
 }
 
 impl Ui {
@@ -112,7 +191,8 @@ thread_local! {
 pub fn init() {
     let repo = Repo::load(storage_get(DATA_KEY).as_deref(), local_now().day());
     let saved = SavedSync::load();
-    let rate_text = repo.data.settings.hourly_rate.map(|r| format!("{r:.2}")).unwrap_or_default();
+    crate::model::set_people(&repo.data.users, &repo.data.prefs.nicknames);
+    let rate_text = repo.data.prefs.hourly_rate.map(|r| format!("{r:.2}")).unwrap_or_default();
     let status = Status::initial(&repo, &saved);
     let ui = Ui {
         stack: vec![Route::Home],

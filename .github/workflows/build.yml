@@ -39,7 +39,8 @@ jobs:
           trunk build --release --public-url /ScheduleZero/ 2>&1 | tee ../trunk.log
       - name: End-to-end (iPhone WebKit + desktop Chromium) against the real server
         run: |
-          pip install --quiet playwright
+          sudo apt-get install -y -qq tesseract-ocr > /dev/null
+          pip install --quiet playwright pillow
           python3 -m playwright install --with-deps webkit chromium > /dev/null
           python3 ci/screenshots.py web/dist shots
       - uses: actions/upload-artifact@v4
@@ -65,14 +66,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
-      - name: SDK platform
-        run: yes | sdkmanager "platforms;android-37" "build-tools;37.0.0" > /dev/null || yes | sdkmanager "platforms;android-37" > /dev/null || true
+      - name: Android SDK (preinstalled on the runner)
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | sort -V | tail -1)/sdkmanager
+          yes | $SDKM --licenses > /dev/null || true
+          yes | $SDKM "platforms;android-37" > /dev/null || echo "platform 37 not available, Gradle will try"
       - name: Build APK
         working-directory: android
         run: |
           chmod +x gradlew
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
           ./gradlew assembleDebug --no-daemon -q
           cp app/build/outputs/apk/debug/app-debug.apk ../ScheduleZero.apk
       - uses: actions/upload-artifact@v4

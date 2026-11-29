@@ -92,6 +92,56 @@
     });
   }
 
+  // Photo for the schedule import: opens the camera/library (must be called during a tap), shrinks
+  // the picture to at most 2000 px, and resolves to a base64 JPEG ('' if cancelled).
+  window.szPickImage = () => new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      if (!file) return finish('');
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 2000 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        finish(c.toDataURL('image/jpeg', 0.9).split(',')[1]);
+      };
+      img.onerror = () => finish('');
+      img.src = URL.createObjectURL(file);
+    });
+    window.addEventListener('focus', () => setTimeout(() => { if (!input.files || !input.files.length) finish(''); }, 1500), { once: true });
+    input.click();
+  });
+
+  // iOS-style clock wheels: when a wheel stops scrolling, pick the item in the middle.
+  let wheelTimer = null;
+  document.addEventListener('scroll', (e) => {
+    const w = e.target;
+    if (!(w instanceof Element) || !w.classList.contains('wheel')) return;
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => {
+      const box = w.getBoundingClientRect();
+      const mid = box.top + box.height / 2;
+      let best = null, dist = 1e9;
+      w.querySelectorAll('.wheel-item:not([disabled])').forEach((it) => {
+        const r = it.getBoundingClientRect();
+        const d = Math.abs(r.top + r.height / 2 - mid);
+        if (d < dist) { dist = d; best = it; }
+      });
+      if (best && !best.classList.contains('on')) best.click();
+    }, 140);
+  }, true);
+
   // The service worker reads this to fetch reminder text when a push arrives.
   window.szSaveSession = async (json) => {
     try {

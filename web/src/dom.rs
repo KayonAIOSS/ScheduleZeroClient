@@ -46,26 +46,34 @@ pub fn render() {
 }
 
 fn after_render() {
-    let (theme_id, dark_setting, overlay) = with(|a| (a.repo.data.settings.theme.clone(), a.repo.data.settings.dark_mode, a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some()));
-    let t = crate::themes::find(&theme_id, dark_setting);
-    let changed = LAST_THEME.with(|l| *l.borrow() != t.id);
+    crate::features::break_tick();
+    let (theme_id, dark_setting, overlay) = with(|a| (a.repo.data.prefs.theme.clone(), a.repo.data.settings.dark_mode, a.ui.clock.is_some() || a.ui.ocr.is_some() || (a.ui.account.is_some() && a.repo.data.me.is_some()) || a.ui.editor.is_some() || a.ui.comparing.is_some() || a.ui.confirm.is_some() || a.ui.carpool.is_some()));
+    let t = crate::themes::parse(&theme_id, dark_setting);
+    let changed = LAST_THEME.with(|l| *l.borrow() != t.spec());
     if let Some(html) = document().document_element() {
         if changed {
-            let _ = html.set_attribute("data-theme", if t.dark { "dark" } else { "light" });
-            let _ = html.set_attribute("style", &crate::themes::css(t));
+            let _ = html.set_attribute("data-theme", if t.dark() { "dark" } else { "light" });
+            let _ = html.set_attribute("data-style", t.style.id);
+            let _ = html.set_attribute("style", &crate::themes::css(&t));
             if let Ok(Some(meta)) = document().query_selector("meta[name=theme-color]") {
-                let _ = meta.set_attribute("content", t.colors[7]);
+                let _ = meta.set_attribute("content", t.bg());
             }
-            LAST_THEME.with(|l| *l.borrow_mut() = t.id.to_string());
+            LAST_THEME.with(|l| *l.borrow_mut() = t.spec());
         }
         let _ = if overlay { html.class_list().add_1("lock") } else { html.class_list().remove_1("lock") };
     }
-    // A time list that just opened scrolls its selected slot into view, once.
-    if let Ok(Some(sel)) = document().query_selector("[data-scroll-once]") {
-        sel.remove_attribute("data-scroll-once").ok();
-        let opts = web_sys::ScrollIntoViewOptions::new();
-        opts.set_block(web_sys::ScrollLogicalPosition::Center);
-        sel.scroll_into_view_with_scroll_into_view_options(&opts);
+    // Lists and clock wheels scroll their selected item to the middle (inside their own box only).
+    if let Ok(list) = document().query_selector_all("[data-scroll-once]") {
+        for i in 0..list.length() {
+            let Some(sel) = list.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else { continue };
+            sel.remove_attribute("data-scroll-once").ok();
+            if let Some(parent) = sel.parent_element() {
+                let (top, h) = (sel.get_bounding_client_rect().top(), sel.get_bounding_client_rect().height());
+                let (ptop, ph) = (parent.get_bounding_client_rect().top(), parent.get_bounding_client_rect().height());
+                let target = parent.scroll_top() as f64 + (top - ptop) - (ph - h) / 2.0;
+                parent.set_scroll_top(target.max(0.0) as i32);
+            }
+        }
     }
 }
 
@@ -249,6 +257,14 @@ pub fn install_listeners() {
             crate::sync::stop();
         }
     });
+    // A break timer counts every second.
+    let fast = Closure::<dyn FnMut()>::new(|| {
+        if with(|a| a.repo.data.break_state.is_some()) {
+            request_render();
+        }
+    });
+    let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(fast.as_ref().unchecked_ref(), 1_000);
+    fast.forget();
     // Countdowns stay live, like Android's rememberNow().
     let tick = Closure::<dyn FnMut()>::new(request_render);
     let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 5_000);

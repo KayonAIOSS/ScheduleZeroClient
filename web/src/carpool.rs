@@ -34,7 +34,7 @@ pub fn compose(dir: Dir, kind: &'static str) {
         let data = &a.repo.data;
         let mut to = data.carpool_matches(sheet.date, dir);
         if to.is_empty() {
-            to = Person::ALL.into_iter().filter(|p| Some(*p) != data.me).collect();
+            to = data.other_people();
         }
         sheet.compose = Some(Compose { dir, kind, to, note: String::new() });
         sheet.error = None;
@@ -127,7 +127,7 @@ pub fn send() {
         });
         return;
     }
-    let to: Vec<&str> = c.to.iter().map(|p| p.id()).collect();
+    let to: Vec<String> = c.to.iter().map(|p| p.id()).collect();
     run(
         json!({"action": "create", "kind": c.kind, "day": date.iso(), "dir": c.dir.id(), "to": to, "note": c.note.trim()}),
         cancel_compose,
