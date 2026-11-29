@@ -39,11 +39,13 @@ object AccountJson {
         val nick = mutableMapOf<String, String>()
         o.optJSONObject("nicknames")?.let { n -> n.keys().forEach { k -> n.optString(k).takeIf { it.isNotBlank() }?.let { nick[k] = it } } }
         val rate = if (o.isNull("hourlyRate")) null else o.optDouble("hourlyRate").takeIf { !it.isNaN() && it > 0 }
+        val tax = if (o.isNull("taxRate")) null else o.optDouble("taxRate").takeIf { !it.isNaN() && it in 0.0..70.0 }
         return Prefs(
             updated = o.optLong("updated", 0),
             theme = o.optString("theme", ""),
             nicknames = nick,
             hourlyRate = rate,
+            taxRate = tax,
             clockStyle = o.optString("clockStyle", "android").ifEmpty { "android" },
             scheduleName = o.optString("scheduleName", ""),
         )
@@ -54,6 +56,7 @@ object AccountJson {
         .put("theme", p.theme)
         .put("nicknames", JSONObject(p.nicknames as Map<*, *>))
         .put("hourlyRate", p.hourlyRate ?: JSONObject.NULL)
+        .put("taxRate", p.taxRate ?: JSONObject.NULL)
         .put("clockStyle", p.clockStyle)
         .put("scheduleName", p.scheduleName)
 }

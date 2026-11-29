@@ -160,6 +160,8 @@ pub struct Prefs {
     /// My names for other people, by their id.
     pub nicknames: BTreeMap<String, String>,
     pub hourly_rate: Option<f64>,
+    /// Rough share of pay taken by tax, in percent (None = the default guess).
+    pub tax_rate: Option<f64>,
     /// "android" (dial) or "ios" (wheels).
     pub clock_style: String,
     /// My name as printed on the paper schedule (for the photo import).
@@ -168,7 +170,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { updated: 0, theme: String::new(), nicknames: BTreeMap::new(), hourly_rate: None,
+        Prefs { updated: 0, theme: String::new(), nicknames: BTreeMap::new(), hourly_rate: None, tax_rate: None,
                 clock_style: "android".into(), schedule_name: String::new() }
     }
 }
@@ -224,6 +226,20 @@ impl DayPlan {
             DayPlan::Work { start, end } => Some((start, end)),
             DayPlan::Off => None,
         }
+    }
+}
+
+/// The tax guess when none is set: a rough figure for a part-time paycheck (federal, state and
+/// payroll taxes together). Only for a simple after-tax estimate.
+pub const DEFAULT_TAX: f64 = 15.0;
+
+impl Prefs {
+    pub fn tax(&self) -> f64 {
+        self.tax_rate.unwrap_or(DEFAULT_TAX)
+    }
+    /// Pay after the tax guess.
+    pub fn after_tax(&self, gross: f64) -> f64 {
+        gross * (1.0 - self.tax() / 100.0)
     }
 }
 

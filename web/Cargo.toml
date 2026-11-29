@@ -1,6 +1,6 @@
 [package]
 name = "schedulezero"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "ScheduleZero web app (Rust compiled to WebAssembly)"
 publish = false
@@ -34,16 +34,20 @@ features = [
   "KeyboardEvent",
   "Location",
   "MediaQueryList",
+  "MouseEvent",
   "NamedNodeMap",
   "Navigator",
   "Node",
   "NodeList",
+  "PointerEvent",
   "Request",
   "RequestCache",
   "RequestInit",
   "Response",
   "ScrollIntoViewOptions",
   "ScrollLogicalPosition",
+  "ScrollBehavior",
+  "ScrollToOptions",
   "Storage",
   "VisibilityState",
   "Window",

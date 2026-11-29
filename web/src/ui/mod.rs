@@ -296,6 +296,9 @@ fn render(a: &App, now: LocalTime) -> String {
     if let Some(c) = &a.ui.clock {
         overlays.push_str(&clock::panel(c, a));
     }
+    if let Some(d) = a.ui.plans {
+        overlays.push_str(&screens::plans_sheet(a, d, now));
+    }
     if let Some(phrase) = &a.ui.show_phrase {
         overlays.push_str(&screens::phrase_popup(phrase));
     }

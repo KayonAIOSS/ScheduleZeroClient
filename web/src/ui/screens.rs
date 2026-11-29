@@ -184,8 +184,14 @@ fn hero(data: &AppData, d: Day, now: LocalTime) -> String {
         format!(r#"<div class="ride-line mt14">{}<span>{}</span></div>"#, icon("car"), esc(&rides.join(" · ")))
     };
     let body = if done { format!(r#"<div class="hero-split"><div class="grow">{body}</div>{}</div>"#, tomorrow_preview(data, d)) } else { body };
+    // Sick, called off, or working on a day off: one button for whatever changed.
+    let plans_btn = if done || plan.is_none() {
+        String::new()
+    } else {
+        format!(r#"<button class="btn tonal plans-btn mt14" data-act="plans" data-arg="{}">{}<span>Change of plans</span></button>"#, d.0, icon("edit"))
+    };
     format!(
-        r#"<div class="card hero"><div class="row center"><span class="t-label accent grow">{}</span>{}{}</div>{body}{ride_line}{}</div>"#,
+        r#"<div class="card hero"><div class="row center"><span class="t-label accent grow">{}</span>{}{}</div>{body}{ride_line}{plans_btn}{}</div>"#,
         esc(&label),
         if done { String::new() } else { car_btn(d, data) },
         icon_btn("edit", "Edit today", "edit", &d.0.to_string(), false),
@@ -592,6 +598,47 @@ fn reset_group(a: &App) -> String {
     group("Reset all data", &body)
 }
 
+/// "Change of plans": when the day doesn't go the way the schedule says.
+pub fn plans_sheet(a: &App, d: Day, now: LocalTime) -> String {
+    let data = &a.repo.data;
+    let use24 = data.settings.use24h;
+    let opt = |act: &str, arg: &str, title: &str, sub: &str| {
+        format!(
+            r#"<button class="list-row plan-opt" data-act="{act}" data-arg="{arg}"><div class="grow"><div class="t-title">{}</div><div class="t-small dim">{}</div></div>{}</button>"#,
+            esc(title),
+            esc(sub),
+            icon("right")
+        )
+    };
+    let mut rows = String::new();
+    match data.plan(d) {
+        Some(DayPlan::Work { start, end }) => {
+            let started = now >= d.at(start);
+            rows.push_str(&opt("plans-off", "sick", "I'm sick", "Not going in. Today becomes a day off."));
+            rows.push_str(&opt("plans-off", "off", "Not going in", "Called off, swapped or skipped. Today becomes a day off."));
+            if !started {
+                rows.push_str(&opt("plans-in", "", "Going in at a different time", &format!("Instead of {}", fmt::work_minutes(start, use24))));
+            }
+            rows.push_str(&opt("plans-out", "", "Leaving at a different time", &format!("Sent home early or staying late, instead of {}", fmt::work_minutes(end, use24))));
+            rows.push_str(&opt("plans-edit", "", "Working different hours", "Change today's start and end."));
+        }
+        _ => {
+            if let Some((ud, p)) = a.ui.plans_undo.filter(|(ud, _)| *ud == d) {
+                let _ = ud;
+                if let DayPlan::Work { start, end } = p {
+                    rows.push_str(&opt("plans-undo", "", "Going in after all", &format!("Back to {}", fmt::shift(start, end, use24))));
+                }
+            }
+            rows.push_str(&opt("plans-edit", "", "Working today", "Picked up a shift or got called in. Add the hours."));
+        }
+    }
+    format!(
+        r#"<div class="overlay as-dialog" data-key="ov-plans"><div class="scrim" data-act="plans-close"></div><div class="sheet" role="dialog" aria-modal="true"><div class="t-headline-s">Change of plans</div><div class="t-body dim mt6">Today isn't going the way the schedule says? Pick what's happening.</div><div class="card list mt12">{}</div><div class="row mt16"><span class="grow"></span>{}</div></div></div>"#,
+        rows,
+        btn("text", "Cancel", "plans-close", "")
+    )
+}
+
 /// The reset password in plain text, to copy into the box.
 pub fn phrase_popup(phrase: &str) -> String {
     format!(
@@ -730,7 +777,7 @@ fn theme_picker(a: &App) -> String {
     }
     format!(
         r#"<div class="list-col"><div class="t-title">Theme</div><div class="t-small dim">Saved to your account, so it's the same on every device. Now: {} · {} · {}</div>
-<div class="segmented mt8">{tabs}</div><div class="themes mt10">{accents}</div>
+<div class="segmented bases mt8">{tabs}</div><div class="themes mt10">{accents}</div>
 <div class="t-title mt12">Style</div><div class="styles mt6">{styles}</div></div>"#,
         current.base.name,
         current.accent.name,

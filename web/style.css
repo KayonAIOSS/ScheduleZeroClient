@@ -426,26 +426,37 @@ input[type="range"].slider.hue::-webkit-slider-runnable-track {
 .ampm button { font-size: 14px; font-weight: 700; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--outline); color: var(--on-surface-v); }
 .ampm button.on { background: var(--primary-c); color: var(--on-primary-c); border-color: transparent; }
 .clock-face { margin-top: 14px; display: flex; justify-content: center; }
-.dial { position: relative; width: 260px; height: 260px; border-radius: 50%; background: var(--sc-highest); }
-.dial-center { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--primary); }
-.dial-hand { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.dial-hand line { stroke: var(--primary); stroke-width: 1.2; }
-.dial-hand circle { fill: var(--primary); opacity: .35; }
-.dial-num { position: absolute; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; font-size: 15px; font-weight: 600; z-index: 1; }
+.dial { position: relative; width: 260px; height: 260px; border-radius: 50%; background: var(--sc-highest); touch-action: none; user-select: none; -webkit-user-select: none; }
+.dial-center { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--primary); z-index: 2; }
+/* The hand is a bar from the centre that turns (and shortens for the inner ring) smoothly. */
+.dial-hand { position: absolute; left: 50%; bottom: 50%; width: 2px; margin-left: -1px; height: 40%; background: var(--primary); transform-origin: 50% 100%;
+  transition: transform .32s cubic-bezier(.2,.8,.2,1), height .25s ease; pointer-events: none; z-index: 0; }
+.dial-hand.inner { height: 26%; }
+.dial-knob { position: absolute; left: 50%; top: 0; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; background: var(--primary); }
+.dial-knob.dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--on-primary); }
+.dial-hand.inner .dial-knob { width: 34px; height: 34px; margin: -17px 0 0 -17px; }
+.dial-nums { position: absolute; inset: 0; animation: dial-in .22s ease-out; }
+@keyframes dial-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+.dial-num { position: absolute; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; font-size: 15px; font-weight: 600; z-index: 1; transition: color .2s; }
 .dial-num.inner { width: 32px; height: 32px; margin: -16px 0 0 -16px; font-size: 13px; color: var(--on-surface-v); }
-.dial-num.on { background: var(--primary); color: var(--on-primary); }
+.dial-num.on { color: var(--on-primary); }
 .dial-num:disabled { opacity: .25; }
 .wheels { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 220px; }
-.wheel-band { position: absolute; left: 0; right: 0; top: 50%; height: 40px; margin-top: -20px; border-radius: 10px; background: var(--sc-highest); pointer-events: none; }
-.wheel { position: relative; height: 220px; width: 70px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+.wheel-band { position: absolute; left: 0; right: 0; top: 50%; height: 36px; margin-top: -18px; border-radius: 9px; background: var(--sc-highest); pointer-events: none; }
+.wheel { position: relative; height: 220px; width: 70px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); mask-image: linear-gradient(transparent, #000 25%, #000 75%, transparent); }
 .wheel::-webkit-scrollbar { display: none; }
-.wheel-pad { height: 90px; }
-.wheel-item { display: block; width: 100%; height: 40px; scroll-snap-align: center; font-size: 22px; font-weight: 500; color: var(--on-surface-v); }
-.wheel-item.on { color: var(--on-surface); font-weight: 700; }
-.wheel-item:disabled { opacity: .25; }
+.wheel-pad { height: 92px; }
+.wheel-item { display: block; width: 100%; height: 36px; scroll-snap-align: center; font-size: 22px; font-weight: 400; color: var(--on-surface); font-variant-numeric: tabular-nums; will-change: transform; }
+.wheel-item.on { font-weight: 500; }
+.wheel-item:disabled { color: var(--on-surface-v); }
 .wheel-colon { font-size: 24px; font-weight: 700; z-index: 1; }
 .clock-style { display: flex; align-items: center; justify-content: center; gap: 10px; }
+/* A switch between two choices, not off/on: green one way, blue the other. */
+.switch.duo, html[data-style] .switch.duo { background: #34C759; border-color: #34C759; }
+.switch.duo span, html[data-style] .switch.duo span { background: #fff; }
+.switch.duo.on, html[data-style] .switch.duo.on { background: #0A84FF; border-color: #0A84FF; }
+.switch.duo:not(.on) span { top: 2px; left: 2px; width: 24px; height: 24px; }
 
 /* ======================================================================================
    Break timer
@@ -543,3 +554,47 @@ select { font: inherit; color: inherit; background: transparent; border: none; w
    bar or the browser's toolbar. */
 .app-version { padding: 28px 16px calc(env(safe-area-inset-bottom) + 120px); }
 .layout-d .app-version { padding-bottom: 48px; }
+
+/* Pay: three numbers across (hours, gross, after tax). */
+.pay-grid.three { grid-template-columns: repeat(3, 1fr); }
+.pay-grid.three .pay-big { font-size: 22px; }
+/* Change of plans */
+.plans-btn { width: 100%; justify-content: center; }
+.plan-opt { width: 100%; text-align: left; gap: 8px; }
+.plan-opt + .plan-opt { border-top: 1px solid var(--outline-v); }
+
+/* ---- Expressive: Material 3 Expressive, big soft shapes, tinted panels, bold type ---- */
+html[data-style="expressive"] .card { border-radius: 30px; border-color: transparent; background: color-mix(in srgb, var(--sc-high) 88%, var(--primary)); }
+html[data-style="expressive"] .hero { border-radius: 38px; background: var(--primary-c); }
+html[data-style="expressive"] .btn { border-radius: 999px; min-height: 48px; font-weight: 700; transition: border-radius .2s; }
+html[data-style="expressive"] .btn:active { border-radius: 14px; }
+html[data-style="expressive"] .btn.icon { border-radius: 50%; }
+html[data-style="expressive"] .t-display { font-weight: 800; letter-spacing: -1.5px; }
+html[data-style="expressive"] .tile { border-radius: 22px; }
+html[data-style="expressive"] .section { font-weight: 800; letter-spacing: .4px; }
+html[data-style="expressive"] .sheet { border-radius: 36px; }
+
+/* ---- Classic: Material 2, small corners and raised cards ---- */
+html[data-style="classic"] body { font-family: Roboto, "Helvetica Neue", Arial, sans-serif; }
+html[data-style="classic"] .card { border-radius: 4px; border-color: transparent; box-shadow: 0 2px 1px -1px rgba(0,0,0,.2), 0 1px 1px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.12); }
+html[data-theme="dark"][data-style="classic"] .card { background: var(--sc-high); }
+html[data-theme="light"][data-style="classic"] .card { background: #fff; }
+html[data-style="classic"] .hero { border-radius: 4px; }
+html[data-style="classic"] .btn { border-radius: 4px; text-transform: uppercase; letter-spacing: 1.1px; font-weight: 600; font-size: 14px; }
+html[data-style="classic"] .btn.icon { border-radius: 50%; }
+html[data-style="classic"] .btn.filled { box-shadow: 0 3px 1px -2px rgba(0,0,0,.2), 0 2px 2px rgba(0,0,0,.14), 0 1px 5px rgba(0,0,0,.12); }
+html[data-style="classic"] .tile, html[data-style="classic"] .badge, html[data-style="classic"] .pill { border-radius: 4px; }
+html[data-style="classic"] .tab.on { box-shadow: inset 0 -2px 0 var(--primary); }
+html[data-style="classic"] .sheet { border-radius: 8px; }
+
+/* ---- Outlined: no fills, just lines ---- */
+html[data-style="outline"] .card { background: transparent; border: 1.5px solid var(--outline); border-radius: 16px; }
+html[data-style="outline"] .hero { border-color: var(--primary); }
+html[data-style="outline"] .btn.filled { background: transparent; color: var(--primary); border: 1.5px solid var(--primary); }
+html[data-style="outline"] .btn.tonal { background: transparent; color: var(--on-surface); border: 1px solid var(--outline); }
+html[data-style="outline"] .btn { border-radius: 10px; }
+html[data-style="outline"] .btn.icon { border-radius: 50%; }
+html[data-style="outline"] .tile { background: transparent; border: 1px solid var(--outline-v); }
+
+/* Six theme bases: two rows of three. */
+.segmented.bases { display: grid; grid-template-columns: repeat(3, 1fr); }

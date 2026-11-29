@@ -40,10 +40,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
+import com.schedulezero.app.ui.theme.AppCard as Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import com.schedulezero.app.ui.theme.AppTonalButton as FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import com.schedulezero.app.ui.theme.AppSwitch as Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -543,13 +543,16 @@ private fun ThemePicker(data: AppData) {
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
-        androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            Themes.bases.forEachIndexed { i, b ->
-                SegmentedButton(
-                    selected = b.id == base.id, onClick = { tab = b.id },
-                    shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, Themes.bases.size),
-                    icon = {},
-                ) { Text(b.name, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+        // Six bases: two rows of three.
+        Themes.bases.chunked(3).forEachIndexed { row, bases ->
+            androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = if (row > 0) 6.dp else 0.dp)) {
+                bases.forEachIndexed { i, b ->
+                    SegmentedButton(
+                        selected = b.id == base.id, onClick = { tab = b.id },
+                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, bases.size),
+                        icon = {},
+                    ) { Text(b.name, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))

@@ -1,5 +1,5 @@
-//! App themes: a base (Midnight, Dark gray, Light gray, White) × an accent colour × a style
-//! (Material You, iOS, Liquid Glass, Windows). Colours are worked out from the base and accent with
+//! App themes: a base (Midnight, Dark gray, Light gray, White, Navy, Paper) × an accent colour × a
+//! style (Material You, iOS, Liquid Glass, Windows, Expressive, Classic, Outlined). Colours are worked out from the base and accent with
 //! the same recipe as Android's `ui/theme/Themes.kt`; keep the two the same. The choice is saved as
 //! "base:accent:style" in the account's preferences, so it follows the person.
 
@@ -13,7 +13,7 @@ pub struct Base {
     tint: f64,
 }
 
-pub const BASES: [Base; 4] = [
+pub const BASES: [Base; 6] = [
     Base { id: "midnight", name: "Midnight", dark: true, tint: 0.05,
            surfaces: ["#000000", "#FFFFFF", "#08080A", "#0E0E12", "#16161C", "#1E1E26", "#B9B3C6", "#4A4A57", "#26262F", "#FF6E7F"] },
     Base { id: "darkgray", name: "Dark gray", dark: true, tint: 0.03,
@@ -22,6 +22,10 @@ pub const BASES: [Base; 4] = [
            surfaces: ["#F2F2F7", "#0B0B0F", "#E9E9EE", "#FFFFFF", "#E5E5EA", "#D8D8DE", "#6C6C70", "#AEAEB2", "#D1D1D6", "#C62839"] },
     Base { id: "white", name: "White", dark: false, tint: 0.0,
            surfaces: ["#FFFFFF", "#111111", "#F7F7F9", "#FFFFFF", "#F0F0F3", "#E6E6EA", "#5F6368", "#BDBDC2", "#E3E3E8", "#C62839"] },
+    Base { id: "navy", name: "Navy", dark: true, tint: 0.04,
+           surfaces: ["#0A1020", "#FFFFFF", "#0E1628", "#131C31", "#1A2440", "#222D4D", "#A9B4CC", "#4A5675", "#25304D", "#FF6E7F"] },
+    Base { id: "paper", name: "Paper", dark: false, tint: 0.03,
+           surfaces: ["#F5EFE3", "#1E1A14", "#EDE6D8", "#FBF7EF", "#E8E0D0", "#DDD3C0", "#6B6255", "#B3A893", "#DCD2BF", "#B3261E"] },
 ];
 
 pub struct Accent {
@@ -50,11 +54,14 @@ pub struct Style {
     pub blurb: &'static str,
 }
 
-pub const STYLES: [Style; 4] = [
+pub const STYLES: [Style; 7] = [
     Style { id: "material", name: "Material You", blurb: "Rounded cards and pill buttons, like Android." },
     Style { id: "ios", name: "iOS", blurb: "Grouped lists and rounded rectangles, like iPhone settings." },
     Style { id: "glass", name: "Liquid Glass", blurb: "See-through frosted panels over a soft glow." },
     Style { id: "fluent", name: "Windows", blurb: "Square-ish corners and crisp lines, like Windows 11." },
+    Style { id: "expressive", name: "Expressive", blurb: "Material 3 Expressive: big soft shapes, tinted panels, bold type." },
+    Style { id: "classic", name: "Classic", blurb: "Material 2, older Android: small corners and raised cards with shadows." },
+    Style { id: "outline", name: "Outlined", blurb: "No fills, just clean lines around everything." },
 ];
 
 pub struct Theme {

@@ -5,8 +5,8 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * App themes: a base (Midnight, Dark gray, Light gray, White) × an accent colour × a style
- * (Material You, iOS, Liquid Glass, Windows). Colours are worked out from the base and accent with
+ * App themes: a base (Midnight, Dark gray, Light gray, White, Navy, Paper) × an accent colour × a
+ * style (Material You, iOS, Liquid Glass, Windows, Expressive, Classic, Outlined). Colours are worked out from the base and accent with
  * the same recipe as the web app's `src/themes.rs`; keep the two the same. The choice is saved as
  * "base:accent:style" in the account's preferences, so it follows the person.
  */
@@ -48,6 +48,8 @@ object Themes {
         Base("darkgray", "Dark gray", true, 0.03, listOf("#1C1C1E", "#FFFFFF", "#202022", "#2C2C2E", "#3A3A3C", "#48484A", "#AEAEB2", "#636366", "#3A3A3C", "#FF6E7F")),
         Base("lightgray", "Light gray", false, 0.02, listOf("#F2F2F7", "#0B0B0F", "#E9E9EE", "#FFFFFF", "#E5E5EA", "#D8D8DE", "#6C6C70", "#AEAEB2", "#D1D1D6", "#C62839")),
         Base("white", "White", false, 0.0, listOf("#FFFFFF", "#111111", "#F7F7F9", "#FFFFFF", "#F0F0F3", "#E6E6EA", "#5F6368", "#BDBDC2", "#E3E3E8", "#C62839")),
+        Base("navy", "Navy", true, 0.04, listOf("#0A1020", "#FFFFFF", "#0E1628", "#131C31", "#1A2440", "#222D4D", "#A9B4CC", "#4A5675", "#25304D", "#FF6E7F")),
+        Base("paper", "Paper", false, 0.03, listOf("#F5EFE3", "#1E1A14", "#EDE6D8", "#FBF7EF", "#E8E0D0", "#DDD3C0", "#6B6255", "#B3A893", "#DCD2BF", "#B3261E")),
     )
 
     val accents = listOf(
@@ -67,6 +69,9 @@ object Themes {
         Style("ios", "iOS", "Grouped lists and rounded rectangles, like iPhone settings."),
         Style("glass", "Liquid Glass", "See-through frosted panels over a soft glow."),
         Style("fluent", "Windows", "Square-ish corners and crisp lines, like Windows 11."),
+        Style("expressive", "Expressive", "Material 3 Expressive: big soft shapes, tinted panels, bold type."),
+        Style("classic", "Classic", "Material 2, older Android: small corners and raised cards with shadows."),
+        Style("outline", "Outlined", "No fills, just clean lines around everything."),
     )
 
     private fun rgb(hex: String): DoubleArray {

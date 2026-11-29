@@ -16,21 +16,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import com.schedulezero.app.ui.theme.AppButton as Button
+import com.schedulezero.app.ui.theme.AppCard as Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import com.schedulezero.app.ui.theme.AppTonalButton as FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.schedulezero.app.ui.theme.AppOutlinedButton as OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,6 +100,32 @@ fun HomeScreen(
     var askBreak by rememberSaveable { mutableStateOf(false) }
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
     var clocking by rememberSaveable { mutableStateOf<String?>(null) } // "in:<epochDay>" / "out:<epochDay>"
+    // "Change of plans" for this epoch day, and the shift a "not going in" replaced ("day:start:end").
+    var plansFor by rememberSaveable { mutableStateOf<Long?>(null) }
+    var undo by rememberSaveable { mutableStateOf<String?>(null) }
+    plansFor?.let { epoch ->
+        val day = LocalDate.ofEpochDay(epoch)
+        val undoPlan = undo?.split(':')?.takeIf { it[0].toLong() == epoch }?.let { com.schedulezero.app.data.DayPlan.Work(it[1].toInt(), it[2].toInt()) }
+        PlansDialog(
+            data, day, LocalDateTime.now(), undoPlan,
+            onOff = { sick ->
+                data.workPlan(day)?.let { undo = "$epoch:${it.start}:${it.end}" }
+                repo.setPlan(day, com.schedulezero.app.data.DayPlan.Off)
+                notice = if (sick) "Feel better! Today is now a day off, so it's left out of your hours and pay."
+                else "Today is now a day off, so it's left out of your hours and pay."
+                plansFor = null
+            },
+            onUndo = {
+                undoPlan?.let { repo.setPlan(day, it) }
+                undo = null
+                notice = null
+                plansFor = null
+            },
+            onClock = { isIn -> clocking = (if (isIn) "in:" else "out:") + epoch; plansFor = null },
+            onEdit = { plansFor = null; onEditDay(day) },
+            onDismiss = { plansFor = null },
+        )
+    }
     if (askBreak) BreakStartDialog(data.settings.use24h, repo, onNotice = { notice = it }) { askBreak = false }
     clocking?.let { c ->
         val day = LocalDate.ofEpochDay(c.substringAfter(':').toLong())
@@ -178,6 +205,7 @@ fun HomeScreen(
                     data, active, now, onEdit = { onEditDay(active) }, onToggleReminder = onToggleReminder, onBreak = { askBreak = true },
                     onClock = { isIn -> clocking = (if (isIn) "in:" else "out:") + active.toEpochDay() },
                     onEditDay = onEditDay,
+                    onPlans = { plansFor = active.toEpochDay() },
                 )
             }
             notice?.let { n ->
@@ -305,6 +333,7 @@ private fun TodayHero(
     onBreak: () -> Unit,
     onClock: (Boolean) -> Unit,
     onEditDay: (LocalDate) -> Unit,
+    onPlans: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val use24 = data.settings.use24h
@@ -386,9 +415,72 @@ private fun TodayHero(
                     Text(rides.joinToString(" · "), color = cs.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
                 }
             }
+            // Sick, called off, or working on a day off: one button for whatever changed.
+            if (!done && plan != null) {
+                Spacer(Modifier.height(14.dp))
+                FilledTonalButton(onClick = onPlans, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Edit, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Change of plans")
+                }
+            }
             if (!done) AlsoWorking(data, date)
         }
     }
+}
+
+/** "Change of plans": when the day doesn't go the way the schedule says. */
+@Composable
+private fun PlansDialog(
+    data: AppData,
+    day: LocalDate,
+    now: LocalDateTime,
+    undoPlan: DayPlan.Work?,
+    onOff: (sick: Boolean) -> Unit,
+    onUndo: () -> Unit,
+    onClock: (isIn: Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val use24 = data.settings.use24h
+    val plan = data.plans[day]
+    @Composable
+    fun option(title: String, sub: String, onClick: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change of plans") },
+        text = {
+            Column {
+                Text("Today isn't going the way the schedule says? Pick what's happening.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                if (plan is DayPlan.Work) {
+                    option("I'm sick", "Not going in. Today becomes a day off.") { onOff(true) }
+                    option("Not going in", "Called off, swapped or skipped. Today becomes a day off.") { onOff(false) }
+                    if (now.isBefore(day.atStartOfDay().plusMinutes(plan.start.toLong()))) {
+                        option("Going in at a different time", "Instead of ${Fmt.workMinutes(plan.start, use24)}") { onClock(true) }
+                    }
+                    option("Leaving at a different time", "Sent home early or staying late, instead of ${Fmt.workMinutes(plan.end, use24)}") { onClock(false) }
+                    option("Working different hours", "Change today's start and end.") { onEdit() }
+                } else {
+                    if (undoPlan != null) option("Going in after all", "Back to ${Fmt.workMinutes(undoPlan.start, use24)} – ${Fmt.workMinutes(undoPlan.end, use24)}") { onUndo() }
+                    option("Working today", "Picked up a shift or got called in. Add the hours.") { onEdit() }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Just my own hours tomorrow (nobody else's), shown once today's shift is done. */

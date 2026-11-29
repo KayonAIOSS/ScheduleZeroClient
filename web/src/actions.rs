@@ -106,6 +106,10 @@ fn close_overlay() {
             a.ui.show_phrase = None;
             return;
         }
+        if a.ui.plans.is_some() {
+            a.ui.plans = None;
+            return;
+        }
         if a.ui.account.is_some() && a.repo.data.me.is_some() {
             a.ui.account = None;
             return;
@@ -481,6 +485,12 @@ pub fn input(name: &str, value: &str) -> bool {
             with_mut(|a| a.ui.rate_text = clean);
             if with(|a| a.repo.data.prefs.hourly_rate != rate) {
                 sync::update_prefs(|p| p.hourly_rate = rate);
+            }
+        }
+        "tax" => {
+            let tax = crate::features::parse_tax(value);
+            if with(|a| a.repo.data.prefs.tax_rate != tax) {
+                sync::update_prefs(|p| p.tax_rate = tax);
             }
         }
         other => return crate::features::input(other, value).unwrap_or(false),

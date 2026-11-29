@@ -100,13 +100,59 @@ pub fn open_clock(target: ClockTarget) {
         }
     });
     let (hour, minute) = work_to_clock(minutes_of_day);
-    with_mut(|a| a.ui.clock = Some(ClockPicker { target, hour, minute, minutes_phase: false, work_range }));
+    let hand = ((hour % 12) * 30) as f64;
+    with_mut(|a| a.ui.clock = Some(ClockPicker { target, hour, minute, minutes_phase: false, work_range, hand }));
+}
+
+/// Where the dial hand points (degrees from 12 o'clock) for the current phase.
+fn hand_target(c: &ClockPicker) -> f64 {
+    if c.minutes_phase { (c.minute * 6) as f64 } else { ((c.hour % 12) * 30) as f64 }
 }
 
 fn clock(f: impl FnOnce(&mut ClockPicker)) {
     with_mut(|a| {
         if let Some(c) = a.ui.clock.as_mut() {
             f(c);
+            // Turn the hand the short way round (so 11 -> 12 doesn't spin backwards past 6).
+            let want = hand_target(c);
+            let mut d = (want - c.hand) % 360.0;
+            if d > 180.0 {
+                d -= 360.0;
+            } else if d < -180.0 {
+                d += 360.0;
+            }
+            c.hand += d;
+        }
+    });
+}
+
+/// A touch or drag on the dial. `deg` is clockwise from 12 o'clock, `inner` is true near the
+/// centre (24-hour inner ring), `done` when the finger lifts.
+pub fn dial_touch(deg: f64, inner: bool, done: bool) {
+    let use24 = with(|a| a.repo.data.settings.use24h);
+    let deg = deg.rem_euclid(360.0);
+    clock(|c| {
+        if c.minutes_phase {
+            let m = ((deg / 6.0).round() as u32) % 60;
+            if !c.work_range || work_ok(c.hour, m) {
+                c.minute = m;
+            }
+            return;
+        }
+        let i = ((deg / 30.0).round() as u32) % 12;
+        let h = if use24 {
+            if inner { if i == 0 { 0 } else { i + 12 } } else if i == 0 { 12 } else { i }
+        } else {
+            i + if c.hour >= 12 { 12 } else { 0 }
+        };
+        if !c.work_range || work_ok(h, 0) || work_ok(h, 59) {
+            c.hour = h;
+            if c.work_range && !work_ok(h, c.minute) {
+                c.minute = if work_ok(h, 0) { 0 } else { 59 };
+            }
+        }
+        if done {
+            c.minutes_phase = true;
         }
     });
 }
@@ -442,6 +488,17 @@ pub fn click(act: &str, arg: &str) -> bool {
                 });
             }
         }
+        // A wheel hour: just the hour (the wheels have no minutes phase).
+        "clk-wh" => {
+            if let Some(h) = n(arg) {
+                clock(|c| {
+                    c.hour = h;
+                    if c.work_range && !work_ok(h, c.minute) {
+                        c.minute = 0;
+                    }
+                });
+            }
+        }
         "clk-m" => {
             if let Some(m) = n(arg) {
                 clock(|c| c.minute = m);
@@ -575,6 +632,53 @@ pub fn click(act: &str, arg: &str) -> bool {
             }
         }
         "notice-close" => with_mut(|a| a.ui.notice = None),
+        // ---- change of plans (today's card) ----
+        "plans" => {
+            if let Ok(d) = arg.parse::<i32>() {
+                with_mut(|a| a.ui.plans = Some(Day(d)));
+            }
+        }
+        "plans-close" => with_mut(|a| a.ui.plans = None),
+        "plans-off" => {
+            let Some(d) = with_mut(|a| a.ui.plans.take()) else { return true };
+            with_mut(|a| {
+                if let Some(p @ DayPlan::Work { .. }) = a.repo.data.plan(d) {
+                    a.ui.plans_undo = Some((d, p));
+                }
+                a.repo.set_plan(d, Some(DayPlan::Off), sync::edit_time());
+                a.ui.notice = Some(if arg == "sick" {
+                    "Feel better! Today is now a day off, so it's left out of your hours and pay.".into()
+                } else {
+                    "Today is now a day off, so it's left out of your hours and pay.".into()
+                });
+            });
+            app::commit_schedule();
+        }
+        "plans-undo" => {
+            let Some((d, p)) = with_mut(|a| a.ui.plans_undo.take()) else { return true };
+            with_mut(|a| {
+                a.ui.plans = None;
+                a.ui.notice = None;
+                a.repo.set_plan(d, Some(p), sync::edit_time());
+            });
+            app::commit_schedule();
+        }
+        "plans-in" | "plans-out" => {
+            if let Some(d) = with_mut(|a| a.ui.plans.take()) {
+                open_clock(if act == "plans-in" { ClockTarget::ClockIn(d) } else { ClockTarget::ClockOut(d) });
+            }
+        }
+        "plans-edit" => {
+            if let Some(d) = with_mut(|a| a.ui.plans.take()) {
+                app::open_editor(d);
+                // Going in on a day off: start on working hours.
+                with_mut(|a| {
+                    if let Some(ed) = a.ui.editor.as_mut() {
+                        ed.mode = EditMode::Work;
+                    }
+                });
+            }
+        }
         // ---- inbox ----
         "inbox-dismiss" => {
             let id = arg.to_string();
@@ -716,6 +820,11 @@ pub fn parse_rate(text: &str) -> (String, Option<f64>) {
     let clean: String = text.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',').take(9).collect();
     let rate = clean.replace(',', ".").parse::<f64>().ok().filter(|v| *v > 0.0 && *v < 10_000.0);
     (clean, rate)
+}
+
+/// "15", "12,5" -> a tax percentage (0 to 70). Empty means "use the default".
+pub fn parse_tax(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").trim_end_matches('%').parse::<f64>().ok().filter(|v| (0.0..=70.0).contains(v)).map(|v| (v * 10.0).round() / 10.0)
 }
 
 /// The person a carpool-limit message should be about (open count etc.).

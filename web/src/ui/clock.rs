@@ -30,27 +30,28 @@ fn on_circle(i: u32, n: u32, radius: f64) -> (f64, f64) {
 }
 
 fn dial(c: &ClockPicker, use24: bool) -> String {
-    let mut out = String::from(r#"<div class="dial"><span class="dial-center"></span>"#);
-    let (sel_i, sel_n, sel_r) = if !c.minutes_phase {
-        // Hours: one ring of 12 (with AM/PM buttons), or two rings for 24-hour time.
+    // The numbers sit in their own box keyed by phase, so switching hours -> minutes fades them
+    // like Android's dial. Taps hit the numbers; drags are handled in dom.rs (`.dial` pointer events).
+    let mut nums = format!(r#"<div class="dial-nums" data-key="dn-{}">"#, if c.minutes_phase { "m" } else { "h" });
+    let mut inner_sel = false;
+    if !c.minutes_phase {
         let rings: Vec<(Vec<u32>, f64)> = if use24 {
             vec![((0..12).map(|i| if i == 0 { 12 } else { i }).collect(), 40.0), ((0..12).map(|i| if i == 0 { 0 } else { i + 12 }).collect(), 26.0)]
         } else {
             let pm = c.hour >= 12;
             vec![((0..12).map(|i| (if i == 0 { 0 } else { i }) + if pm { 12 } else { 0 }).collect(), 40.0)]
         };
-        let mut sel = (0u32, 12u32, 40.0f64);
         for (hours, r) in rings.iter() {
             for (i, h) in hours.iter().enumerate() {
                 let (x, y) = on_circle(i as u32, 12, *r);
                 let on = *h == c.hour;
-                if on {
-                    sel = (i as u32, 12, *r);
+                if on && *r < 30.0 {
+                    inner_sel = true;
                 }
                 let ok = !c.work_range || work_ok(*h, 0);
                 let label = if use24 { format!("{h:02}") } else { h12(*h).to_string() };
                 let _ = write!(
-                    out,
+                    nums,
                     r#"<button class="dial-num{}{}" style="left:{x:.2}%;top:{y:.2}%" data-act="clk-h" data-arg="{h}"{}>{label}</button>"#,
                     if on { " on" } else { "" },
                     if *r < 30.0 { " inner" } else { "" },
@@ -58,38 +59,51 @@ fn dial(c: &ClockPicker, use24: bool) -> String {
                 );
             }
         }
-        sel
     } else {
         for i in 0..12u32 {
             let m = i * 5;
             let (x, y) = on_circle(i, 12, 40.0);
             let ok = !c.work_range || work_ok(c.hour, m);
             let _ = write!(
-                out,
+                nums,
                 r#"<button class="dial-num{}" style="left:{x:.2}%;top:{y:.2}%" data-act="clk-m" data-arg="{m}"{}>{m:02}</button>"#,
                 if m == c.minute { " on" } else { "" },
                 if ok { "" } else { " disabled" }
             );
         }
-        (c.minute / 5, 12u32, 40.0)
-    };
-    // The hand, from the centre to the selected number.
-    let (x, y) = on_circle(sel_i, sel_n, sel_r);
-    let _ = write!(out, r#"<svg class="dial-hand" viewBox="0 0 100 100"><line x1="50" y1="50" x2="{x:.2}" y2="{y:.2}"/><circle cx="{x:.2}" cy="{y:.2}" r="7"/></svg></div>"#);
-    out
+    }
+    nums.push_str("</div>");
+    // The hand turns (CSS transition) instead of jumping; a dot marks minutes between the fives.
+    let dot = c.minutes_phase && c.minute % 5 != 0;
+    format!(
+        r#"<div class="dial" data-dial="1"><div class="dial-hand{}" style="transform:rotate({:.1}deg)"><span class="dial-knob{}"></span></div><span class="dial-center"></span>{nums}</div>"#,
+        if inner_sel { " inner" } else { "" },
+        c.hand,
+        if dot { " dot" } else { "" }
+    )
 }
 
-fn wheel(items: &[(String, String, bool, bool)], act: &str) -> String {
-    // items: (arg, label, selected, allowed)
-    let mut out = format!(r#"<div class="wheel" data-wheel="{act}"><div class="wheel-pad"></div>"#);
-    for (arg, label, on, ok) in items {
-        let _ = write!(
-            out,
-            r#"<button class="wheel-item{}" data-act="{act}" data-arg="{arg}"{}{}>{label}</button>"#,
-            if *on { " on" } else { "" },
-            if *on { " data-scroll-once" } else { "" },
-            if *ok { "" } else { " disabled" }
-        );
+/// How many copies of the hour and minute lists a wheel holds, so it seems to go round forever.
+pub const WHEEL_COPIES: usize = 5;
+
+fn wheel(items: &[(String, String, bool, bool)], act: &str, looped: bool) -> String {
+    // items: (arg, label, selected, allowed). Scrolling picks whatever stops in the band (dom.rs).
+    let copies = if looped { WHEEL_COPIES } else { 1 };
+    let mut out = format!(
+        r#"<div class="wheel" data-wheel="{act}" data-loop="{}"><div class="wheel-pad"></div>"#,
+        if looped { items.len() } else { 0 }
+    );
+    for copy in 0..copies {
+        let middle = copy == copies / 2;
+        for (arg, label, on, ok) in items {
+            let _ = write!(
+                out,
+                r#"<button class="wheel-item{}" data-act="{act}" data-arg="{arg}"{}{}>{label}</button>"#,
+                if *on { " on" } else { "" },
+                if *on && middle { " data-scroll-once" } else { "" },
+                if *ok { "" } else { " disabled" }
+            );
+        }
     }
     out.push_str(r#"<div class="wheel-pad"></div></div>"#);
     out
@@ -107,12 +121,13 @@ fn wheels(c: &ClockPicker, use24: bool) -> String {
             })
             .collect()
     };
+    // Every minute, like the iPhone.
     let minutes: Vec<(String, String, bool, bool)> =
-        (0..12).map(|i| i * 5).map(|m| (m.to_string(), format!("{m:02}"), m == c.minute, !c.work_range || work_ok(c.hour, m))).collect();
+        (0..60).map(|m| (m.to_string(), format!("{m:02}"), m == c.minute, !c.work_range || work_ok(c.hour, m))).collect();
     let mut out = String::from(r#"<div class="wheels"><div class="wheel-band"></div>"#);
-    out.push_str(&wheel(&hours, "clk-h"));
+    out.push_str(&wheel(&hours, "clk-wh", true));
     out.push_str(r#"<span class="wheel-colon">:</span>"#);
-    out.push_str(&wheel(&minutes, "clk-m"));
+    out.push_str(&wheel(&minutes, "clk-m", true));
     if !use24 {
         let pm = c.hour >= 12;
         let am_ok = !c.work_range || work_ok(c.hour % 12, c.minute);
@@ -120,6 +135,7 @@ fn wheels(c: &ClockPicker, use24: bool) -> String {
         out.push_str(&wheel(
             &[("am".into(), "AM".into(), !pm, am_ok), ("pm".into(), "PM".into(), pm, pm_ok)],
             "clk-ampm",
+            false,
         ));
     }
     out.push_str("</div>");
@@ -164,7 +180,7 @@ pub fn panel(c: &ClockPicker, a: &App) -> String {
     format!(
         r#"<div class="overlay as-dialog" data-key="ov-clock"><div class="scrim" data-act="close-overlay"></div><div class="sheet clock-sheet" role="dialog" aria-modal="true">
 <div class="t-headline-s center-text">{}</div>{note}{readout}<div class="clock-face{}">{face}</div>{hint}
-<div class="clock-style mt16"><span class="t-label dim">ANDROID</span><button class="switch{}" role="switch" aria-checked="{ios}" aria-label="iOS style clock" data-act="clk-style" data-arg="{}"><span></span></button><span class="t-label dim">IOS</span></div>
+<div class="clock-style mt16"><span class="t-label dim">ANDROID</span><button class="switch duo{}" role="switch" aria-checked="{ios}" aria-label="iOS style clock" data-act="clk-style" data-arg="{}"><span></span></button><span class="t-label dim">IOS</span></div>
 <div class="row center mt12"><span class="grow"></span>{}{}</div></div></div>"#,
         title(c.target),
         if ios { " ios" } else { "" },

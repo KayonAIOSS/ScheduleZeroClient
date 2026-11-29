@@ -264,15 +264,43 @@ def run_flow(page, n, now):
     page.click("[data-act=clk-m][data-arg='30']")
     page.click("[data-act=clk-style]")  # iOS wheels: same time
     page.wait_for_selector(".wheels", timeout=5000)
+    page.wait_for_timeout(400)
     shot(page, f"{n}-07-clock-wheels")
+    # Scrolling a wheel picks the row that stops in the band: five rows down is :35.
+    page.evaluate("""() => { const w = document.querySelector('.wheel[data-wheel=clk-m]');
+        w.scrollTop += w.querySelector('.wheel-item').getBoundingClientRect().height * 5; }""")
+    page.wait_for_timeout(900)
+    picked = page.locator(".wheel[data-wheel=clk-m] .wheel-item.on").first.inner_text()
+    if picked != "35":
+        raise SystemExit(f"{n}: scrolling the minutes wheel picked {picked!r}, not 35")
+    print(n, "wheel scroll picks the minute")
     page.click("[data-act=clk-style]")  # back to the dial
     page.click("[data-act=clk-ok]")
     page.click("[data-act=ed-save]")
     page.wait_for_timeout(1000)
     starts = [d.get("start") for d in state("Cat")["people"][IDS["Cat"]].values()]
-    if 1050 not in starts:
-        raise SystemExit(f"{n}: edited shift (5:30 PM = 1050) never reached the server: {starts}")
+    if 1055 not in starts:
+        raise SystemExit(f"{n}: edited shift (5:35 PM = 1055) never reached the server: {starts}")
     print(n, "clock edit synced")
+
+    # Change of plans: out sick turns today into a day off; "going in after all" puts it back.
+    side(page, "home")
+    page.click(".hero [data-act=plans]")
+    page.wait_for_selector(".plan-opt", timeout=5000)
+    shot(page, f"{n}-07b-change-of-plans")
+    page.click("[data-act=plans-off][data-arg=sick]")
+    page.wait_for_timeout(1500)
+    got = state("Cat")["people"][IDS["Cat"]].get(today, {})
+    if got.get("type") != "off":
+        raise SystemExit(f"{n}: out sick didn't make today a day off on the server: {got}")
+    page.click("[data-act=notice-close]")
+    page.click(".hero [data-act=plans]")
+    page.click("[data-act=plans-undo]")
+    page.wait_for_timeout(1500)
+    got = state("Cat")["people"][IDS["Cat"]].get(today, {})
+    if got.get("type") != "work" or got.get("start") != 960:
+        raise SystemExit(f"{n}: going in after all didn't put the shift back: {got}")
+    print(n, "change of plans (sick, then back) synced")
 
     # Pay: a comma works as the decimal point, and the rate follows the account.
     side(page, "pay")
@@ -283,6 +311,15 @@ def run_flow(page, n, now):
     if rate != 18.5:
         raise SystemExit(f"{n}: pay rate didn't reach the account: {rate}")
     print(n, "pay rate saved to the account")
+    # A simple after-tax estimate from a rough tax share.
+    page.fill("#tax", "20")
+    page.wait_for_timeout(2000)
+    tax = state("Cat").get("prefs", {}).get("taxRate")
+    if tax != 20:
+        raise SystemExit(f"{n}: tax share didn't reach the account: {tax}")
+    if not page.locator("text=after 20% tax").count():
+        raise SystemExit(f"{n}: no after-tax estimate on the Pay tab")
+    print(n, "after-tax estimate shown")
     # Debts: Ann owes Cat $12.50 for gas; Ann sees the same debt.
     page.click("[data-act=debt-new]")
     page.select_option("select[data-change=debt-with]", IDS["Ann"])

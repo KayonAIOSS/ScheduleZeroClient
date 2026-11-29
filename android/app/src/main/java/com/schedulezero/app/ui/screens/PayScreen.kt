@@ -11,7 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Card
+import com.schedulezero.app.ui.theme.AppCard as Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -35,14 +35,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.schedulezero.app.data.AppData
+import com.schedulezero.app.data.Prefs
 import com.schedulezero.app.data.Fmt
 import com.schedulezero.app.data.weekStart
 import com.schedulezero.app.sync.SyncManager
 import java.time.LocalDateTime
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import com.schedulezero.app.ui.theme.AppButton as Button
+import com.schedulezero.app.ui.theme.AppTonalButton as FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -63,6 +64,7 @@ fun PayScreen(data: AppData, now: LocalDateTime, onBack: () -> Unit) {
     val rate = data.prefs.hourlyRate
     val thisWeek = now.toLocalDate().weekStart()
     fun money(minutes: Long) = rate?.let { Fmt.money(it * minutes / 60.0) } ?: "—"
+    fun net(minutes: Long) = rate?.let { "${Fmt.money(data.prefs.afterTax(it * minutes / 60.0))} ${data.prefs.taxLabel}" } ?: ""
     val workedSoFar = data.minutesWorked(thisWeek.atStartOfDay(), now)
     val scheduled = data.weekMinutes(thisWeek).toLong()
     val recent = (1L..8L).map { thisWeek.minusWeeks(it) }.filter { data.hasAnyEntry(it) }
@@ -91,8 +93,8 @@ fun PayScreen(data: AppData, now: LocalDateTime, onBack: () -> Unit) {
                     Column(Modifier.padding(16.dp)) {
                         Text("THIS WEEK · ${Fmt.weekRange(thisWeek)}", style = MaterialTheme.typography.labelSmall, color = cs.primary)
                         Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                            Big("Worked so far", Fmt.hours(workedSoFar.toInt()), money(workedSoFar), Modifier.weight(1f))
-                            Big("Scheduled", Fmt.hours(scheduled.toInt()), money(scheduled), Modifier.weight(1f))
+                            Big("Worked so far", Fmt.hours(workedSoFar.toInt()), money(workedSoFar), Modifier.weight(1f), net(workedSoFar))
+                            Big("Scheduled", Fmt.hours(scheduled.toInt()), money(scheduled), Modifier.weight(1f), net(scheduled))
                         }
                         if (rate == null) {
                             Text("Add your hourly pay below to see pay estimates.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
@@ -155,7 +157,25 @@ fun PayScreen(data: AppData, now: LocalDateTime, onBack: () -> Unit) {
                     },
                     label = { Text("Hourly pay (optional)") },
                     prefix = { Text("$") },
-                    supportingText = { Text("Saved to your account. 18,50 and 18.50 both work. Estimates are before tax.") },
+                    supportingText = { Text("Saved to your account. 18,50 and 18.50 both work.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                var text by rememberSaveable { mutableStateOf(data.prefs.taxRate?.let { if (it % 1.0 == 0.0) it.toInt().toString() else "%.1f".format(it) } ?: "") }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { t ->
+                        text = t.filter { it.isDigit() || it == '.' || it == ',' }.take(5)
+                        val v = text.replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..70.0 }?.let { Math.round(it * 10) / 10.0 }
+                        if (v != data.prefs.taxRate) SyncManager.updatePrefs { it.copy(taxRate = v) }
+                    },
+                    label = { Text("Tax, roughly (optional)") },
+                    suffix = { Text("%") },
+                    placeholder = { Text("${Prefs.DEFAULT_TAX.toInt()}") },
+                    supportingText = { Text("For the after-tax estimate. Your pay stub shows the real share (taxes ÷ gross). Empty means about ${Prefs.DEFAULT_TAX.toInt()}%.") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
@@ -167,7 +187,7 @@ fun PayScreen(data: AppData, now: LocalDateTime, onBack: () -> Unit) {
     }
 }
 
-/** One week at a time: hours and gross pay (take-home would need tax details the app doesn't have). */
+/** One week at a time: hours, gross pay and a simple after-tax estimate (a flat percentage). */
 @Composable
 private fun WeekCard(data: AppData, thisWeek: java.time.LocalDate) {
     val cs = MaterialTheme.colorScheme
@@ -193,12 +213,16 @@ private fun WeekCard(data: AppData, thisWeek: java.time.LocalDate) {
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(Fmt.hours(minutes.toInt()), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text(Fmt.hours(minutes.toInt()), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text("hours", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(gross, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text(gross, fontSize = if (data.prefs.hourlyRate != null) 22.sp else 18.sp, fontWeight = FontWeight.Bold)
                     Text("gross pay", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(data.prefs.hourlyRate?.let { Fmt.money(data.prefs.afterTax(it * minutes / 60.0)) } ?: "—", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(data.prefs.taxLabel, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
             if (off != 0) TextButton(onClick = { off = 0 }, modifier = Modifier.fillMaxWidth()) { Text("Back to this week") }
@@ -324,12 +348,13 @@ private fun Debts(data: AppData) {
 }
 
 @Composable
-private fun Big(label: String, value: String, pay: String, modifier: Modifier) {
+private fun Big(label: String, value: String, pay: String, modifier: Modifier, net: String = "") {
     val cs = MaterialTheme.colorScheme
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         Text(value, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
         Text(pay, style = MaterialTheme.typography.bodyMedium, color = cs.primary)
+        if (net.isNotEmpty()) Text(net, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
     }
 }
 

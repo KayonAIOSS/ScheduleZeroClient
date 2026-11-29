@@ -69,11 +69,23 @@ data class Prefs(
     /** account id -> what I call them */
     val nicknames: Map<String, String> = emptyMap(),
     val hourlyRate: Double? = null,
+    /** Rough share of pay taken by tax, in percent (null = [DEFAULT_TAX]). */
+    val taxRate: Double? = null,
     /** "android" (round dial) or "ios" (scroll wheels). */
     val clockStyle: String = "android",
     /** My name as printed on the paper schedule, for the photo import. */
     val scheduleName: String = "",
-)
+) {
+    val tax: Double get() = taxRate ?: DEFAULT_TAX
+    /** Pay after the tax guess. */
+    fun afterTax(gross: Double): Double = gross * (1 - tax / 100)
+    val taxLabel: String get() = if (tax % 1.0 == 0.0) "after ${tax.toInt()}% tax" else "after ${"%.1f".format(tax)}% tax"
+
+    companion object {
+        /** A rough figure for a part-time paycheck (federal, state and payroll taxes together). */
+        const val DEFAULT_TAX = 15.0
+    }
+}
 
 /**
  * A break: 30 minutes from [start]. [stage] only goes up (0 green, 1 yellow, 2 red), so extending

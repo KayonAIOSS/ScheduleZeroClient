@@ -88,10 +88,46 @@ val LocalAppStyle = androidx.compose.runtime.staticCompositionLocalOf { "materia
 /** The real background colour (for Liquid Glass the colour scheme's background is see-through). */
 val LocalAppBg = androidx.compose.runtime.staticCompositionLocalOf { Color.Black }
 
+/** Whether the theme is a dark one. */
+val LocalAppDark = androidx.compose.runtime.staticCompositionLocalOf { true }
+
+private fun typographyFor(style: String): Typography = when (style) {
+    // Expressive: heavier, tighter headings.
+    "expressive" -> AppTypography.let { t ->
+        t.copy(
+            displayMedium = t.displayMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp),
+            headlineMedium = t.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            titleLarge = t.titleLarge.copy(fontWeight = FontWeight.Bold),
+            titleMedium = t.titleMedium.copy(fontWeight = FontWeight.Bold),
+            labelLarge = t.labelLarge.copy(fontWeight = FontWeight.Bold),
+        )
+    }
+    // Classic: Material 2's wide-spaced button and caption text.
+    "classic" -> AppTypography.let { t ->
+        t.copy(labelLarge = t.labelLarge.copy(letterSpacing = 1.25.sp, fontWeight = FontWeight.SemiBold), displayMedium = t.displayMedium.copy(fontWeight = FontWeight.Normal))
+    }
+    // iOS: plainer weights, slightly tighter letters.
+    "ios" -> AppTypography.let { t ->
+        t.copy(
+            displayMedium = t.displayMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+            titleMedium = t.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+            labelSmall = t.labelSmall.copy(letterSpacing = 0.2.sp),
+        )
+    }
+    "fluent" -> AppTypography.let { t -> t.copy(labelSmall = t.labelSmall.copy(letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold)) }
+    else -> AppTypography
+}
+
 private fun AppTheme.colorScheme(): androidx.compose.material3.ColorScheme {
     // Liquid Glass: see-through panels over a glow (drawn by [AppBackground]).
     val glass = style.id == "glass"
-    fun panel(c: Color) = if (glass) c.copy(alpha = 0.55f) else c
+    // Expressive tints its panels with the accent.
+    val tinted = style.id == "expressive"
+    fun panel(c: Color) = when {
+        glass -> c.copy(alpha = 0.55f)
+        tinted -> androidx.compose.ui.graphics.lerp(c, primary, if (dark) 0.10f else 0.07f)
+        else -> c
+    }
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = primary, onPrimary = onPrimary, primaryContainer = primaryC, onPrimaryContainer = onPrimaryC,
@@ -108,13 +144,16 @@ private fun shapesFor(style: String): Shapes = when (style) {
     "ios" -> Shapes(RoundedCornerShape(8.dp), RoundedCornerShape(10.dp), RoundedCornerShape(12.dp), RoundedCornerShape(16.dp), RoundedCornerShape(22.dp))
     "fluent" -> Shapes(RoundedCornerShape(2.dp), RoundedCornerShape(4.dp), RoundedCornerShape(6.dp), RoundedCornerShape(8.dp), RoundedCornerShape(10.dp))
     "glass" -> Shapes(RoundedCornerShape(10.dp), RoundedCornerShape(16.dp), RoundedCornerShape(22.dp), RoundedCornerShape(28.dp), RoundedCornerShape(34.dp))
+    "expressive" -> Shapes(RoundedCornerShape(12.dp), RoundedCornerShape(18.dp), RoundedCornerShape(24.dp), RoundedCornerShape(32.dp), RoundedCornerShape(40.dp))
+    "classic" -> Shapes(RoundedCornerShape(2.dp), RoundedCornerShape(4.dp), RoundedCornerShape(4.dp), RoundedCornerShape(6.dp), RoundedCornerShape(8.dp))
+    "outline" -> Shapes(RoundedCornerShape(6.dp), RoundedCornerShape(10.dp), RoundedCornerShape(14.dp), RoundedCornerShape(18.dp), RoundedCornerShape(24.dp))
     else -> Shapes()
 }
 
 @Composable
 fun ScheduleZeroTheme(theme: AppTheme, content: @Composable () -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(LocalAppStyle provides theme.style.id, LocalAppBg provides theme.bg) {
-        MaterialTheme(colorScheme = theme.colorScheme(), typography = AppTypography, shapes = shapesFor(theme.style.id), content = content)
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppStyle provides theme.style.id, LocalAppBg provides theme.bg, LocalAppDark provides theme.dark) {
+        MaterialTheme(colorScheme = theme.colorScheme(), typography = typographyFor(theme.style.id), shapes = shapesFor(theme.style.id), content = content)
     }
 }
 

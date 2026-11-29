@@ -1,6 +1,21 @@
 package com.schedulezero.app.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -20,12 +35,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -125,11 +138,12 @@ fun ClockDialog(
             }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Dial", style = MaterialTheme.typography.labelLarge, color = if (!wheels) cs.primary else cs.onSurfaceVariant)
-                Switch(checked = wheels, onCheckedChange = { on ->
+                Text("Dial", style = MaterialTheme.typography.labelLarge, color = if (!wheels) androidx.compose.ui.graphics.Color(0xFF34C759) else cs.onSurfaceVariant)
+                // Green for Android's dial, blue for the iPhone's wheels.
+                com.schedulezero.app.ui.theme.DuoSwitch(right = wheels, onChange = { on ->
                     SyncManager.updatePrefs { it.copy(clockStyle = if (on) "ios" else "android") }
                 })
-                Text("Wheels", style = MaterialTheme.typography.labelLarge, color = if (wheels) cs.primary else cs.onSurfaceVariant)
+                Text("Wheels", style = MaterialTheme.typography.labelLarge, color = if (wheels) androidx.compose.ui.graphics.Color(0xFF0A84FF) else cs.onSurfaceVariant)
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -190,7 +204,11 @@ private fun Readout(
     }
 }
 
-/** Round dial. 12-hour: one ring. 24-hour: 12 and 1–11 outside, 00 and 13–23 inside. Minutes in fives. */
+/**
+ * Round dial, like Android's own clock. 12-hour: one ring. 24-hour: 12 and 1–11 outside, 00 and
+ * 13–23 inside. The hand turns smoothly (the short way round), follows the finger while dragging,
+ * and the numbers fade between hours and minutes.
+ */
 @Composable
 private fun Dial(
     hour: Int, minute: Int, use24: Boolean, minutesPhase: Boolean, allowed: (Int) -> Boolean,
@@ -198,13 +216,14 @@ private fun Dial(
 ) {
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val sizeDp = 260.dp
     val sizePx = with(density) { sizeDp.toPx() }
     val outerR = sizePx / 2 - with(density) { 26.dp.toPx() }
     val innerR = outerR - with(density) { 40.dp.toPx() }
 
-    // (value, label, ring) for the current phase. Ring 0 = outer.
-    val items: List<Triple<Int, String, Int>> = if (minutesPhase) {
+    // (value, label, ring) for a phase. Ring 0 = outer.
+    fun itemsFor(minutes: Boolean): List<Triple<Int, String, Int>> = if (minutes) {
         (0 until 12).map { Triple(it * 5, "%02d".format(it * 5), 0) }
     } else if (use24) {
         (0 until 12).map { i -> Triple(if (i == 0) 12 else i, if (i == 0) "12" else i.toString(), 0) } +
@@ -214,31 +233,45 @@ private fun Dial(
         val pm = hour >= 12
         (0 until 12).map { i -> Triple((if (i == 0) 0 else i) + if (pm) 12 else 0, (if (i == 0) 12 else i).toString(), 0) }
     }
-    fun pos(index: Int, ring: Int): Offset {
-        val a = index / 12.0 * 2 * PI - PI / 2
-        val r = if (ring == 0) outerR else innerR
-        return Offset(sizePx / 2 + (r * cos(a)).toFloat(), sizePx / 2 + (r * sin(a)).toFloat())
+    val items = itemsFor(minutesPhase)
+    fun enabled(v: Int, minutes: Boolean) = if (minutes) allowed(hour * 60 + v) else (0..59).any { allowed(v * 60 + it) }
+    val inner = !minutesPhase && use24 && (hour == 0 || hour > 12)
+
+    // Where the hand points (degrees clockwise from 12) and how long it is.
+    val target = if (minutesPhase) minute * 6f else (hour % 12) * 30f
+    val angle = remember { Animatable(target) }
+    LaunchedEffect(target) {
+        var d = (target - angle.value) % 360f
+        if (d > 180f) d -= 360f
+        if (d < -180f) d += 360f
+        angle.animateTo(angle.value + d, spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow))
     }
-    fun enabled(v: Int) = if (minutesPhase) allowed(hour * 60 + v) else (0..59).any { allowed(v * 60 + it) }
-    val selected = if (minutesPhase) minute else hour
+    val handLen by animateFloatAsState(if (inner) innerR else outerR, spring(stiffness = Spring.StiffnessMediumLow), label = "hand")
+    val lastTick = remember { intArrayOf(-1) }
 
     fun pick(p: Offset, done: Boolean) {
         val dx = p.x - sizePx / 2
         val dy = p.y - sizePx / 2
+        val deg = ((atan2(dx, -dy) * 180 / PI) + 360) % 360
         if (minutesPhase) {
             // Any minute: the labels are every 5, but the hand can point between them.
-            val m = (((atan2(dy, dx) + PI / 2) / (2 * PI) * 60).roundToInt() % 60 + 60) % 60
-            if (allowed(hour * 60 + m)) onMinute(m)
+            val m = (deg / 6).roundToInt() % 60
+            if (allowed(hour * 60 + m)) {
+                if (m != minute) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onMinute(m)
+            }
             return
         }
-        val idx = (((atan2(dy, dx) + PI / 2) / (2 * PI) * 12).roundToInt() % 12 + 12) % 12
-        val ring = if (use24 && !minutesPhase && hypot(dx, dy) < (outerR + innerR) / 2) 1 else 0
+        val idx = (deg / 30).roundToInt() % 12
+        val ring = if (use24 && hypot(dx, dy) < (outerR + innerR) / 2) 1 else 0
         val item = items.filter { it.third == ring }.getOrNull(idx) ?: return
-        if (!enabled(item.first)) return
-        if (minutesPhase) onMinute(item.first) else {
-            onHour(item.first)
-            if (done) onHourDone()
+        if (!enabled(item.first, false)) return
+        if (item.first != lastTick[0]) {
+            lastTick[0] = item.first
+            if (item.first != hour) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
+        onHour(item.first)
+        if (done) onHourDone()
     }
 
     Box(
@@ -253,66 +286,75 @@ private fun Dial(
                 detectDragGestures(onDragEnd = { if (!minutesPhase) onHourDone() }) { change, _ -> pick(change.position, false) }
             },
     ) {
-        val sel = if (minutesPhase) Triple(minute, "", 0) else items.firstOrNull { it.first == selected }
-        if (sel != null) {
-            val ringItems = items.filter { it.third == sel.third }
-            val p = if (minutesPhase) {
-                val a = minute / 60.0 * 2 * PI - PI / 2
-                Offset(sizePx / 2 + (outerR * cos(a)).toFloat(), sizePx / 2 + (outerR * sin(a)).toFloat())
-            } else pos(ringItems.indexOf(sel), sel.third)
-            Canvas(Modifier.size(sizeDp)) {
-                drawLine(cs.primary, Offset(size.width / 2, size.height / 2), p, strokeWidth = 2.dp.toPx())
-                drawCircle(cs.primary, 4.dp.toPx(), Offset(size.width / 2, size.height / 2))
-                drawCircle(cs.primary, 20.dp.toPx(), p)
-            }
+        // Hand and knob (drawn under the numbers). A dot in the knob marks minutes between the fives.
+        Canvas(Modifier.size(sizeDp)) {
+            val a = (angle.value - 90f) / 180f * PI.toFloat()
+            val c = Offset(size.width / 2, size.height / 2)
+            val p = Offset(c.x + handLen * cos(a), c.y + handLen * sin(a))
+            drawLine(cs.primary, c, p, strokeWidth = 2.dp.toPx())
+            drawCircle(cs.primary, 4.dp.toPx(), c)
+            drawCircle(cs.primary, (if (inner) 17 else 20).dp.toPx(), p)
+            if (minutesPhase && minute % 5 != 0) drawCircle(cs.onPrimary, 3.dp.toPx(), p)
         }
-        for (ring in 0..1) {
-            val ringItems = items.filter { it.third == ring }
-            ringItems.forEachIndexed { i, (v, label, _) ->
-                val p = pos(i, ring)
-                val on = v == selected
-                val half = with(density) { 19.dp.toPx() }
-                Box(
-                    Modifier
-                        .offset { IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt()) }
-                        .size(38.dp)
-                        .alpha(if (enabled(v)) 1f else 0.25f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        fontSize = if (ring == 0) 15.sp else 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (on) cs.onPrimary else if (ring == 0) cs.onSurface else cs.onSurfaceVariant,
-                    )
+        AnimatedContent(
+            targetState = minutesPhase,
+            transitionSpec = { (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.9f)) togetherWith (fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 1.08f)) },
+            label = "dial-phase",
+        ) { minutes ->
+            val list = itemsFor(minutes)
+            val sel = if (minutes) minute else hour
+            Box(Modifier.size(sizeDp)) {
+                for (ring in 0..1) {
+                    list.filter { it.third == ring }.forEachIndexed { i, (v, label, _) ->
+                        val a = i / 12.0 * 2 * PI - PI / 2
+                        val r = if (ring == 0) outerR else innerR
+                        val p = Offset(sizePx / 2 + (r * cos(a)).toFloat(), sizePx / 2 + (r * sin(a)).toFloat())
+                        val half = with(density) { 19.dp.toPx() }
+                        Box(
+                            Modifier
+                                .offset { IntOffset((p.x - half).roundToInt(), (p.y - half).roundToInt()) }
+                                .size(38.dp)
+                                .alpha(if (enabled(v, minutes)) 1f else 0.25f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                fontSize = if (ring == 0) 15.sp else 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (v == sel) cs.onPrimary else if (ring == 0) cs.onSurface else cs.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/** iPhone-style wheels: hours, minutes (fives) and AM/PM. Whatever sits in the middle band is picked. */
+/** iPhone-style wheels: hours, minutes and AM/PM. Hours and minutes go round forever, like iOS. */
 @Composable
 private fun Wheels(hour: Int, minute: Int, use24: Boolean, allowed: (Int) -> Boolean, onHour: (Int) -> Unit, onMinute: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val hours = if (use24) (0..23).toList() else (0..11).toList() // 12-hour: 12,1..11 (+ AM/PM wheel)
     val pm = hour >= 12
     Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHighest))
+        Box(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(9.dp)).background(cs.surfaceContainerHighest))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Wheel(
                 labels = hours.map { if (use24) "%02d".format(it) else (if (it == 0) 12 else it).toString() },
                 selected = hours.indexOf(if (use24) hour else hour % 12),
+                loop = true,
                 enabled = { i -> val h = if (use24) hours[i] else hours[i] + if (pm) 12 else 0; (0..59).any { allowed(h * 60 + it) } },
             ) { i -> onHour(if (use24) hours[i] else hours[i] + if (pm) 12 else 0) }
             Text(":", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = cs.onSurface)
             Wheel(
                 labels = (0..59).map { "%02d".format(it) },
                 selected = minute,
+                loop = true,
                 enabled = { i -> allowed(hour * 60 + i) },
             ) { i -> onMinute(i) }
             if (!use24) {
-                Wheel(labels = listOf("AM", "PM"), selected = if (pm) 1 else 0, enabled = { true }) { i ->
+                Wheel(labels = listOf("AM", "PM"), selected = if (pm) 1 else 0, loop = false, enabled = { true }) { i ->
                     onHour(hour % 12 + if (i == 1) 12 else 0)
                 }
             }
@@ -320,41 +362,83 @@ private fun Wheels(hour: Int, minute: Int, use24: Boolean, allowed: (Int) -> Boo
     }
 }
 
+/** How many times a looping wheel repeats its list (it starts in the middle, so it never runs out). */
+private const val LOOPS = 1000
+
 @Composable
-private fun Wheel(labels: List<String>, selected: Int, enabled: (Int) -> Boolean, onPick: (Int) -> Unit) {
+private fun Wheel(labels: List<String>, selected: Int, loop: Boolean, enabled: (Int) -> Boolean, onPick: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = selected.coerceAtLeast(0))
-    val itemPx = with(LocalDensity.current) { 40.dp.toPx() }
-    // Follow outside changes (e.g. AM/PM picked on the readout).
+    val haptics = LocalHapticFeedback.current
+    val n = labels.size
+    val count = if (loop) n * LOOPS else n
+    val start = (if (loop) n * (LOOPS / 2) else 0) + selected.coerceAtLeast(0)
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    val itemPx = with(LocalDensity.current) { 36.dp.toPx() }
+    fun centre(): Int = (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset > itemPx / 2) 1 else 0).coerceIn(0, count - 1)
+    // Follow outside changes (e.g. AM/PM), going the short way round.
     LaunchedEffect(selected) {
-        val centre = state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset > itemPx / 2) 1 else 0
-        if (!state.isScrollInProgress && centre != selected && selected >= 0) state.animateScrollToItem(selected)
+        val c = centre()
+        if (!state.isScrollInProgress && c % n != selected && selected >= 0) {
+            var t = c - c % n + selected
+            if (loop && t - c > n / 2) t -= n
+            if (loop && c - t > n / 2) t += n
+            state.animateScrollToItem(t.coerceIn(0, count - 1))
+        }
+    }
+    // A tick as each row passes the band, like the iPhone.
+    LaunchedEffect(state) {
+        snapshotFlow { centre() }.collect { if (state.isScrollInProgress) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     }
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress }.collect { moving ->
             if (!moving) {
-                val centre = (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset > itemPx / 2) 1 else 0)
-                    .coerceIn(0, labels.lastIndex)
-                if (centre != selected) onPick(centre)
+                val i = centre() % n
+                if (!enabled(i)) {
+                    // Not allowed (outside shift hours): roll back to the chosen row.
+                    val c = centre()
+                    state.animateScrollToItem((c - c % n + selected).coerceIn(0, count - 1))
+                } else if (i != selected) onPick(i)
             }
         }
     }
     LazyColumn(
         state = state,
         flingBehavior = rememberSnapFlingBehavior(state),
-        contentPadding = PaddingValues(vertical = 80.dp),
+        contentPadding = PaddingValues(vertical = 82.dp),
         modifier = Modifier.width(64.dp).height(200.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        itemsIndexed(labels) { i, label ->
-            Box(Modifier.height(40.dp).fillMaxWidth().alpha(if (enabled(i)) 1f else 0.3f), contentAlignment = Alignment.Center) {
-                Text(
-                    label,
-                    fontSize = 22.sp,
-                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (i == selected) cs.onSurface else cs.onSurfaceVariant,
-                )
+        items(count) { k ->
+            val i = k % n
+            Box(
+                Modifier
+                    .height(36.dp)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        // Curve away and fade with the distance from the band (the iOS drum).
+                        val info = state.layoutInfo
+                        val it = info.visibleItemsInfo.firstOrNull { v -> v.index == k }
+                        if (it != null) {
+                            val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                            val d = ((it.offset + it.size / 2f) - mid) / itemPx
+                            val c = d.coerceIn(-4.5f, 4.5f)
+                            rotationX = -c * 19f
+                            cameraDistance = 6f * density
+                            val sc = 1f - kotlin.math.abs(c) * 0.035f
+                            scaleX = sc
+                            scaleY = sc
+                            alpha = (1f - kotlin.math.abs(d) * 0.24f).coerceAtLeast(0.12f) * (if (enabled(i)) 1f else 0.4f)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                WheelText(labels[i], i == selected, cs)
             }
         }
     }
+}
+
+@Composable
+private fun WheelText(label: String, on: Boolean, cs: androidx.compose.material3.ColorScheme) {
+    Text(label, fontSize = 22.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal, color = cs.onSurface)
 }

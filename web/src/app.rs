@@ -58,8 +58,10 @@ pub struct ClockPicker {
     pub minute: u32,
     /// Dial only: picking minutes (after the hour).
     pub minutes_phase: bool,
-    /// Shift times: only 12:00 PM to 2:00 AM are allowed.
+    /// Shift times: only 5:00 AM to 2:00 AM are allowed.
     pub work_range: bool,
+    /// Dial hand angle in degrees, kept continuous (it may pass 360) so it always turns the short way.
+    pub hand: f64,
 }
 
 /// Create-account form, also used to edit your own profile.
@@ -199,6 +201,10 @@ pub struct Ui {
     pub show_phrase: Option<String>,
     /// The server has no accounts yet: show the setup screen.
     pub setup_needed: bool,
+    /// "Change of plans" sheet for this work day (sick, called off, picked up a shift...).
+    pub plans: Option<Day>,
+    /// The shift a "not going in" replaced, so it can be put back.
+    pub plans_undo: Option<(Day, DayPlan)>,
 }
 
 impl Ui {

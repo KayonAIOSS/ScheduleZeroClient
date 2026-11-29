@@ -15,8 +15,17 @@ fn hours(minutes: i64) -> String {
     fmt::hours(minutes as i32)
 }
 
-/// One week at a time (arrows): hours and gross pay (before tax; take-home pay would need tax
-/// details the app doesn't have).
+fn after_tax(data: &AppData, minutes: i64) -> String {
+    data.prefs.hourly_rate.map(|r| fmt::money(data.prefs.after_tax(r * minutes as f64 / 60.0))).unwrap_or_else(|| "—".into())
+}
+
+fn tax_label(data: &AppData) -> String {
+    let t = data.prefs.tax();
+    if t.fract() == 0.0 { format!("after {t:.0}% tax") } else { format!("after {t:.1}% tax") }
+}
+
+/// One week at a time (arrows): hours, gross pay, and a simple after-tax estimate (a flat
+/// percentage you can set; real withholding depends on things the app doesn't know).
 fn week_card(a: &App, this_week: Day) -> String {
     let data = &a.repo.data;
     let off = a.ui.pay_week;
@@ -32,11 +41,13 @@ fn week_card(a: &App, this_week: Day) -> String {
     let gross = data.prefs.hourly_rate.map(|r| fmt::money(r * minutes as f64 / 60.0)).unwrap_or_else(|| "Add your rate".into());
     format!(
         r#"<div class="card pad16"><div class="row center">{}<div class="grow center-text"><div class="t-title-l">{rel}</div><div class="t-body dim">{}</div></div>{}</div>
-<div class="pay-grid mt12"><div class="center-text"><div class="pay-big">{}</div><div class="t-small dim">hours</div></div><div class="center-text"><div class="pay-big">{gross}</div><div class="t-small dim">gross pay</div></div></div>{}</div>"#,
+<div class="pay-grid three mt12"><div class="center-text"><div class="pay-big">{}</div><div class="t-small dim">hours</div></div><div class="center-text"><div class="pay-big">{gross}</div><div class="t-small dim">gross pay</div></div><div class="center-text"><div class="pay-big">{}</div><div class="t-small dim">{}</div></div></div>{}</div>"#,
         icon_btn("left", "Previous week", "pay-week", &(off - 1).to_string(), off <= -8),
         fmt::week_range(w),
         icon_btn("right", "Next week", "pay-week", &(off + 1).to_string(), off >= 8),
         hours(minutes),
+        after_tax(data, minutes),
+        tax_label(data),
         if off != 0 { format!(r#"<button class="btn text full mt8" data-act="pay-week" data-arg="0">Back to this week</button>"#) } else { String::new() }
     )
 }
@@ -151,18 +162,25 @@ pub fn screen(a: &App, now: LocalTime) -> String {
     let scheduled = data.minutes_worked(week_start, week_end);
 
     let rate_card = format!(
-        r#"<div class="card list"><div class="list-col"><label class="field"><span class="field-label">Hourly pay</span><span class="field-box"><span class="dim">$</span><input type="text" inputmode="decimal" autocomplete="off" id="rate" data-input="rate" value="{}" placeholder="0.00"></span></label><div class="t-small dim">A comma works too (18,50). Saved to your account. Estimates are before tax.</div></div></div>"#,
-        esc(&a.ui.rate_text)
+        r#"<div class="card list"><div class="list-col"><label class="field"><span class="field-label">Hourly pay</span><span class="field-box"><span class="dim">$</span><input type="text" inputmode="decimal" autocomplete="off" id="rate" data-input="rate" value="{}" placeholder="0.00"></span></label><div class="t-small dim">A comma works too (18,50). Saved to your account.</div></div><div class="divider"></div><div class="list-col"><label class="field"><span class="field-label">Tax, roughly</span><span class="field-box"><input type="text" inputmode="decimal" autocomplete="off" id="tax" data-input="tax" value="{}" placeholder="{:.0}"><span class="dim">%</span></span></label><div class="t-small dim">For the after-tax estimate. Your pay stub shows the real share (taxes ÷ gross). Leave empty for about {:.0}%.</div></div></div>"#,
+        esc(&a.ui.rate_text),
+        data.prefs.tax_rate.map(|t| if t.fract() == 0.0 { format!("{t:.0}") } else { format!("{t:.1}") }).unwrap_or_default(),
+        crate::model::DEFAULT_TAX,
+        crate::model::DEFAULT_TAX
     );
     let now_card = format!(
         r#"<div class="card pay-now"><div class="t-label accent">THIS WEEK · {}</div>
-<div class="pay-grid mt12"><div><div class="t-label dim">WORKED SO FAR</div><div class="pay-big">{}</div><div class="t-body dim">{}</div></div>
-<div><div class="t-label dim">SCHEDULED</div><div class="pay-big">{}</div><div class="t-body dim">{}</div></div></div></div>"#,
+<div class="pay-grid mt12"><div><div class="t-label dim">WORKED SO FAR</div><div class="pay-big">{}</div><div class="t-body dim">{}</div><div class="t-small dim">{} {}</div></div>
+<div><div class="t-label dim">SCHEDULED</div><div class="pay-big">{}</div><div class="t-body dim">{}</div><div class="t-small dim">{} {}</div></div></div></div>"#,
         fmt::week_range(this_week),
         hours(worked_now),
         money(rate, worked_now),
+        after_tax(data, worked_now),
+        tax_label(data),
         hours(scheduled),
-        money(rate, scheduled)
+        money(rate, scheduled),
+        after_tax(data, scheduled),
+        tax_label(data)
     );
 
     // Recent weeks: up to 8 before this one (as far back as this device keeps schedules).
